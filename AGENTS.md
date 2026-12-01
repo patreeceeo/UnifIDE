@@ -17,9 +17,10 @@ Run these from `mockups/` (Node version pinned in `mockups/.tool-versions`):
 - `npm run dev`: dev server with hot reload
 - `npm run build`: static build into `mockups/dist/`
 - `npm run preview`: serve the built output
+- `npm run typecheck`: type-check the JavaScript with `tsc` (configured in `mockups/tsconfig.json`, `strict`, no emit). Give types with JSDoc where inference falls short.
 - `npm test`: build, preview, and run the Playwright tests in `mockups/tests/`
 
-`.github/workflows/pages.yml` runs the tests on every push and pull request, and deploys `mockups/dist/` to GitHub Pages from `main`. It sets `BASE_PATH` to the Pages site path; locally the base is `/`.
+`.github/workflows/pages.yml` runs the type check and tests on every push and pull request, and deploys `mockups/dist/` to GitHub Pages from `main`. It sets `BASE_PATH` to the Pages site path; locally the base is `/`.
 
 ## Testing
 
