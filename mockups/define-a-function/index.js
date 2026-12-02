@@ -283,8 +283,9 @@ customElements.define("x-context-menu-action", class extends LitElement {
 	    ${cssBackgroundGradient(1, true)}
 	}
 	button:disabled {
+	    color: rgb(255 255 255 / 0.5);
 	    cursor: not-allowed;
-	    filter: grayscale(1);
+	    ${cssBackgroundGradient(1, true)};
 	}
     `
     constructor() {
