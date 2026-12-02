@@ -1,5 +1,6 @@
 import {LitElement, css, html, nothing} from "lit";
 import {classMap} from "lit/directives/class-map.js";
+import {arrow, autoUpdate, computePosition, flip, offset, shift} from "@floating-ui/dom";
 import {isString, safeGet} from "./utils.js";
 import {
     closedClamshell, containerShip, cube, flag, island, openClamshell, shippingContainer,
@@ -48,6 +49,10 @@ const cssGlyph = css`
 	overflow: visible;
     }
 `;
+
+/** A speech bubble's ink, for its outline and text, and its paper. */
+const cssBubbleInk = css`rgb(0 25 50)`;
+const cssBubblePaper = css`rgb(242 246 250)`;
 
 /** The line down the left of child nodes, linking them to their parent's clamshell. */
 const cssTreeLineColor = css`rgb(255 255 255 / 0.2)`;
@@ -193,13 +198,15 @@ customElements.define("x-node", class extends LitElement {
 	.left {
 	    flex: 1 1 auto;
 	}
-	/* The context menu, shown only while the node is expanded. */
+	/* The comment button and context menu: shown for a leaf, and for a parent while expanded. */
 	.right {
 	    flex: 0 1 auto;
 	    display: none;
 	}
-	details[open] .right {
-	    display: block;
+	details[open] .right, .leaf .right {
+	    display: flex;
+	    align-items: center;
+	    gap: ${cssSpaceUnit};
 	}
     `];
 
@@ -211,6 +218,7 @@ customElements.define("x-node", class extends LitElement {
 		<slot name="label"></slot>
 	    </div>
 	    <div class="right">
+		<slot name="comment"></slot>
 		<slot name="menu"></slot>
 	    </div>`;
 	const markers = html`<span class="marker closed">${closedClamshell}</span><span class="marker open">${openClamshell}</span>`;
@@ -406,6 +414,124 @@ customElements.define("x-tagged-union-variant", class extends LitElement {
     render() {
 	return html`
 	    <span><span>${this.name}</span><slot></slot></span>
+	`;
+    }
+});
+
+// A comment on a call: a speech bubble button that opens the comment in a speech bubble pointing at
+// it. The bubble is a popover, so it is drawn on the top layer and closes on a click outside it.
+// Floating UI keeps it next to the button and points its tail at the button while it is open.
+customElements.define("x-comment", class extends LitElement {
+    static properties = {
+	open: {state: true}
+    }
+
+    static styles = [cssGlyph, css`
+	:host {
+	    display: inline-flex;
+	}
+	button {
+	    cursor: pointer;
+	    border-radius: 0.25rem;
+	    border: none;
+	    padding: 0.1em 0.35em;
+	    ${cssBackgroundGradient(1)}
+	}
+	button:hover {
+	    filter: saturate(3) brightness(2);
+	}
+	/* Pressed while the bubble is open. */
+	button[aria-expanded="true"] {
+	    ${cssBackgroundGradient(1, true)}
+	    box-shadow: inset 0 1px 0.2em rgb(0 0 0 / 0.5);
+	}
+	/* The bubble. A cel-shaded shadow, hard-edged and offset, is cast by the bubble and its tail
+	   together; drop-shadow follows their outline. */
+	[popover] {
+	    position: fixed;
+	    inset: auto;
+	    margin: 0;
+	    overflow: visible;
+	    max-width: min(30em, calc(100vw - 2 * ${cssSpaceUnit}));
+	    padding: ${cssSpaceUnit} calc(2 * ${cssSpaceUnit});
+	    border: 2px solid ${cssBubbleInk};
+	    border-radius: 0.75em;
+	    background: ${cssBubblePaper};
+	    color: ${cssBubbleInk};
+	    font-family: monospace;
+	    filter: drop-shadow(0.2em 0.25em 0 rgb(0 0 0 / 0.35));
+	}
+	/* The tail: a square turned 45°, half of it outside the bubble, bordered on its two outer sides.
+	   Floating UI places it along the edge facing the button. */
+	.tail {
+	    position: absolute;
+	    width: 0.8em;
+	    height: 0.8em;
+	    background: ${cssBubblePaper};
+	    border: 2px solid ${cssBubbleInk};
+	    rotate: 45deg;
+	}
+	[data-side="bottom"] .tail {
+	    top: calc(-0.4em - 2px);
+	    border-right: none;
+	    border-bottom: none;
+	}
+	[data-side="top"] .tail {
+	    bottom: calc(-0.4em - 2px);
+	    border-left: none;
+	    border-top: none;
+	}
+    `];
+
+    constructor() {
+	super();
+	/** Whether the bubble is open. @type {boolean} */
+	this.open = false;
+	/** Stops keeping the bubble in place; does nothing while it is closed. @type {() => void} */
+	this.stopPositioning = () => {};
+    }
+
+    disconnectedCallback() {
+	super.disconnectedCallback();
+	this.stopPositioning();
+    }
+
+    /** @param {ToggleEvent} event */
+    onToggle(event) {
+	this.open = event.newState === "open";
+	this.stopPositioning();
+	this.stopPositioning = this.open ? this.keepPositioned() : () => {};
+    }
+
+    /**
+     * Places the bubble below the button, or above it if there is no room, and its tail opposite
+     * the button, until the returned function is called.
+     * @returns {() => void}
+     */
+    keepPositioned() {
+	const root = /** @type {ShadowRoot} */ (this.renderRoot);
+	const button = /** @type {HTMLElement} */ (root.querySelector("button"));
+	const bubble = /** @type {HTMLElement} */ (root.querySelector("[popover]"));
+	const tail = /** @type {HTMLElement} */ (root.querySelector(".tail"));
+	return autoUpdate(button, bubble, async () => {
+	    const {x, y, placement, middlewareData} = await computePosition(button, bubble, {
+		strategy: "fixed",
+		placement: "bottom-end",
+		middleware: [offset(10), flip(), shift({padding: 8}), arrow({element: tail, padding: 12})]
+	    });
+	    const side = placement.split("-")[0];
+	    bubble.dataset.side = side;
+	    Object.assign(bubble.style, {left: `${x}px`, top: `${y}px`});
+	    tail.style.left = `${middlewareData.arrow?.x ?? 0}px`;
+	// The bubble's size doesn't change while it is open; watching it only makes WebKit report a
+	// ResizeObserver loop as the bubble is moved.
+	}, {elementResize: false});
+    }
+
+    render() {
+	return html`
+	    <button popovertarget="bubble" aria-label="comment" aria-expanded=${this.open ? "true" : "false"}>${speechBubble}</button>
+	    <div id="bubble" popover @toggle=${this.onToggle}><span class="tail"></span><slot></slot></div>
 	`;
     }
 });
@@ -641,13 +767,34 @@ function viewIntermediates(namedSlots) {
 }
 
 /**
+ * @typedef {{kind: "none"} | {kind: "some", comment: Comment}} CommentOnCall
+ * @typedef {{kind: "call", call: FunctionCall, comment: CommentOnCall} | {kind: "comment", comment: Comment}} BodyRow
+ */
+
+/**
+ * A body's items as rows: a comment goes with the call before it, and is a row of its own only
+ * when no call comes before it.
+ * @param {Body} body
+ * @returns {BodyRow[]}
+ */
+function bodyRows(body) {
+    return body.functionCalls.reduce((/** @type {BodyRow[]} */ rows, item) => {
+	const previous = rows.at(-1);
+	if (item.kind === "comment" && previous?.kind === "call" && previous.comment.kind === "none") {
+	    return [...rows.slice(0, -1), {...previous, comment: {kind: "some", comment: item}}];
+	}
+	return [...rows, item.kind === "comment" ? {kind: "comment", comment: item} : {kind: "call", call: item, comment: {kind: "none"}}];
+    }, []);
+}
+
+/**
  * A body's calls, each followed by the function literals it takes, and comments, as nodes in
  * its function literal's node.
  * @param {Body} body
  * @returns {TemplateResult[]}
  */
 function viewBody(body) {
-    return body.functionCalls.flatMap((item) => item.kind === "comment" ? [viewComment(item)] : viewCall(item));
+    return bodyRows(body).flatMap((row) => row.kind === "comment" ? [viewComment(row.comment)] : viewCall(row.call, row.comment));
 }
 
 /** @param {Comment} comment */
@@ -671,15 +818,18 @@ function isFunctionLiteral(part) {
 /**
  * A call in a body: a leaf, followed by the nodes of the function literals it takes. They follow
  * it at the same level rather than nesting in it, so a call taking a function adds no indentation.
+ * A comment on the call is behind a button at its top right.
  * @param {FunctionCall} call
+ * @param {CommentOnCall} comment
  * @returns {TemplateResult[]}
  */
-function viewCall(call) {
+function viewCall(call, comment) {
     return [
 	html`
 	    <x-node>
 		<x-icon type="functionCall" slot="icon"></x-icon>
 		<span slot="label">${viewParts(call.parts)}</span>
+		${comment.kind === "some" ? html`<x-comment slot="comment">${comment.comment.text}</x-comment>` : nothing}
 	    </x-node>
 	`,
 	...call.parts.filter(isFunctionLiteral).map((fn) => viewFunctionLiteral(fn, false))

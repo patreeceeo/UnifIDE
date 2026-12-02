@@ -10,11 +10,10 @@ test("renders the example function's tree", async ({ page }) => {
   for (const moduleId of ["flow control", "streams", "error handling", "game engine", "input"]) {
     await expect(example.locator(`x-node[name="${moduleId}"]`)).toBeVisible();
   }
-  // Intermediates, calls, a string literal and a comment.
+  // Intermediates, calls and a string literal.
   await expect(example.locator('x-node[name="player"]')).toBeVisible();
   await expect(example.locator("x-function-call", { hasText: "latest from" })).toBeVisible();
   await expect(example.getByText("“Dead players cannot jump”")).toBeVisible();
-  await expect(example.getByText("Aborts the reaction if the condition is false")).toBeVisible();
   await expect(example.locator("x-function-call", { hasText: "Increment Y Velocity" })).toBeVisible();
 });
 
@@ -52,11 +51,10 @@ test("follows a call with the functions it takes, rather than nesting them in it
 });
 
 test("draws a continuous line down the left of a node's children, leaves included", async ({ page }) => {
-  // The function given to "for each" holds intermediates, three leaves (two calls and a comment),
-  // and the function given to if.
+  // The function given to "for each" holds intermediates, two calls, and the function given to if.
   const island = page.locator('x-node:has(> x-node > x-icon[slot="icon"][type="intermediates"])');
   const children = island.locator(":scope > x-node");
-  await expect(children).toHaveCount(5);
+  await expect(children).toHaveCount(4);
   const boxes = await children.evaluateAll((nodes) => nodes.map((node) => {
     const box = /** @type {ShadowRoot} */ (node.shadowRoot).querySelector("details, .leaf");
     const {left, top, bottom} = /** @type {Element} */ (box).getBoundingClientRect();
@@ -67,4 +65,33 @@ test("draws a continuous line down the left of a node's children, leaves include
     expect(box.left).toBe(boxes[0].left);
     if (i > 0) expect(box.top).toBeCloseTo(boxes[i - 1].bottom, 1);
   }
+});
+
+test("shows a call's comment in a speech bubble until a click elsewhere", async ({ page }) => {
+  const call = page.locator("x-node", { has: page.locator(":scope > [slot=label]", { hasText: "invariant:" }) });
+  const button = call.getByRole("button", { name: "comment" });
+  // The comment goes in a bubble, behind the call's button, rather than a row of its own.
+  await expect(call.locator("x-comment")).toHaveText("Aborts the reaction if the condition is false");
+  const comment = call.locator("x-comment [popover]");
+  await expect(comment).toBeHidden();
+  await expect(page.locator('x-node > x-icon[slot="icon"][type="comment"]')).toHaveCount(0);
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+
+  await button.click();
+  await expect(comment).toBeVisible();
+  await expect(button).toHaveAttribute("aria-expanded", "true");
+  // The bubble is below the button, its tail pointing up at it.
+  const buttonBox = await button.boundingBox();
+  const bubbleBox = await comment.boundingBox();
+  expect(bubbleBox?.y).toBeGreaterThan((buttonBox?.y ?? 0) + (buttonBox?.height ?? 0));
+
+  await page.mouse.click(5, 5);
+  await expect(comment).toBeHidden();
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+
+  // The button also closes the bubble it opened.
+  await button.click();
+  await expect(comment).toBeVisible();
+  await button.click();
+  await expect(comment).toBeHidden();
 });
