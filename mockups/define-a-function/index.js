@@ -1,0 +1,605 @@
+import {LitElement, css, html, nothing} from "lit";
+import {isString, safeGet} from "./utils.js";
+import {
+    closedClamshell, containerShip, cube, flag, footprints, island, openClamshell, shippingContainer,
+    speechBubble, telephoneReceiver, treasureChest, treasureMap
+} from "./icons.js";
+import {
+    body, comment, functionCall, functionLiteral, importedModule, mapLiteral,
+    namedSlot, reference, slot, stringLiteral, taggedUnion
+} from "./ast.js";
+/**
+ * @import {
+ *     Body, Comment, FunctionCall, FunctionLiteral, ImportedModule, MapLiteral,
+ *     NamedSlot, Slot, TaggedUnion, Value
+ * } from "./ast.js"
+ * @import {TemplateResult, CSSResult} from "lit"
+ */
+
+const cssSpaceUnit = css`0.5em`;
+
+/**
+ * A background declaration: a dark blue gradient, darkest at the bottom, or at the top when flipped.
+ * @param {number} [alpha]
+ * @param {boolean} [flipped]
+ * @returns {CSSResult}
+ */
+function cssBackgroundGradient(alpha = 1, flipped = false) {
+    const angleA = flipped ? 180 : 0;
+    const angleB = flipped ? 0 : 180;
+    return css`
+	background:
+	    linear-gradient(${angleA}deg, rgb(0 50 100 / ${alpha}), transparent 100%),
+	    linear-gradient(${angleB}deg, rgb(0 84 120 / ${alpha}), transparent 100%);
+    `;
+}
+
+// SVG icons behave like icon-font glyphs drawn at 1.5 times the text size: 1.5em tall, as wide as
+// their viewBox's aspect ratio, in the text color. They are enlarged around the middle of the
+// glyph's em box (0.295em above the baseline), so they stay centred on the line of text:
+// the box's bottom sits 0.295em - 0.75em = 0.455em below the baseline.
+const cssGlyph = css`
+    svg {
+	height: 1.5em;
+	width: auto;
+	vertical-align: -0.455em;
+	fill: currentColor;
+	overflow: visible;
+    }
+`;
+
+customElements.define("x-node", class extends LitElement {
+    static properties = {
+	name: {},
+	root: {type: Boolean},
+	parent: {type: Boolean, reflect: true}
+    }
+
+    constructor() {
+	super();
+	/** @type {string} */
+	this.name = "";
+	/** @type {boolean} */
+	this.root = false;
+	/** @type {boolean} */
+	this.parent = false;
+    }
+
+    static styles = [cssGlyph, css`
+	summary {
+	    display: flex;
+	    align-items: center;
+	    padding: ${cssSpaceUnit} ${cssSpaceUnit};
+	}
+	details {
+	    margin-left: ${cssSpaceUnit};
+	    display: block;
+	    font-family: monospace;
+	    ${cssBackgroundGradient()}
+	    border-radius: 0.25rem;
+	}
+	details[open] {
+	    background: none;
+	    background-color: rgb(0 67 110);
+	    border-left: 1px solid rgb(255 255 255 / 0.2);
+	    border-radius: 0;
+	}
+	details.root {
+	    border-radius: 0.25rem;
+	    margin-right: ${cssSpaceUnit};
+	    border: none;
+	}
+	details summary {
+	    cursor: pointer;
+	}
+	/* The disclosure marker: a closed clamshell while collapsed, an open one while expanded.
+	   Decorative: the summary already announces whether it is expanded. */
+	.marker {
+	    display: flex;
+	    margin-right: ${cssSpaceUnit};
+	}
+	details[open] > summary .closed, details:not([open]) > summary .open {
+	    display: none;
+	}
+	.name {
+	    padding-left: ${cssSpaceUnit};
+	}
+	.left {
+	    flex: 1 1 auto;
+	}
+	/* The context menu, shown only while the node is expanded. */
+	.right {
+	    flex: 0 1 auto;
+	    display: none;
+	}
+	details[open] .right {
+	    display: block;
+	}
+    `];
+
+    render() {
+	const summary = html`
+	    <div class="left">
+		<slot name="icon"></slot>
+		<span class="name">${this.name}</span>
+		<slot name="label"></slot>
+	    </div>
+	    <div class="right">
+		<slot name="menu"></slot>
+	    </div>`;
+	const markers = html`<span class="marker closed">${closedClamshell}</span><span class="marker open">${openClamshell}</span>`;
+
+	return this.parent ? html`
+	    <details open class="${this.root ? "root" : ""}"><summary>${markers}${summary}</summary><slot></slot></details>
+	` : html`<summary>${summary}</summary><slot></slot>`;
+    }
+});
+
+customElements.define("x-icon", class extends LitElement {
+    static properties = {
+	type: {}
+    }
+    static styles = cssGlyph;
+    constructor() {
+	super();
+	/** @type {string} */
+	this.type = "";
+    }
+    /** Each node type's icon, and the accessible name it is announced by. */
+    iconsForType = {
+	functionLiteral: {icon: island, label: "function literal"},
+	imports: {icon: containerShip, label: "imports"},
+	importedModule: {icon: shippingContainer, label: "imported module"},
+	importedValue: {icon: cube, label: "imported value"},
+	intermediates: {icon: treasureMap, label: "intermediates"},
+	intermediateId: {icon: flag, label: "intermediate name"},
+	intermediateValue: {icon: treasureChest, label: "intermediate value"},
+	body: {icon: footprints, label: "body"},
+	functionCall: {icon: telephoneReceiver, label: "function call"},
+	comment: {icon: speechBubble, label: "comment"},
+	mapLiteral: {icon: treasureMap, label: "map literal"},
+	slotName: {icon: flag, label: "slot name"},
+    }
+    render() {
+	const {icon, label} = safeGet(this.iconsForType, this.type);
+	return html`<span role="img" aria-label=${label}>${icon}</span>`;
+    }
+});
+
+customElements.define("x-context-menu", class extends LitElement {
+    static styles = css`
+	:host {
+	    flex: 1 1 auto;
+	    display: flex;
+	    justify-content: flex-end;
+	}
+    `
+    render() {
+	return html`<slot></slot>`;
+    }
+});
+
+customElements.define("x-context-menu-action", class extends LitElement {
+    static properties = {
+	disabled: { type: Boolean, reflect: true }
+    }
+
+    static styles = css`
+	button {
+	    cursor: pointer;
+	    border-radius: 0.25rem;
+	    border: none;
+	    ${cssBackgroundGradient(0.9)}
+	}
+	button:not(:disabled):hover {
+	    ${cssBackgroundGradient(1)}
+	}
+	button:active:hover {
+	    ${cssBackgroundGradient(1, true)}
+	}
+	button:disabled {
+	    cursor: not-allowed;
+	    color: rgb(255 255 255 / 0.25);
+	}
+    `
+    constructor() {
+	super();
+	/** @type {boolean} */
+	this.disabled = false;
+    }
+    render() {
+	return html`<button ?disabled=${this.disabled}><slot></slot></button>`;
+    }
+});
+
+// Inline groups and holes have no borders, like the nodes. A group (a nested call or map literal)
+// is raised: a light tint, deepening as groups nest, with an icon saying what kind it is.
+// A slot is a hole: a dark tint, holding its type or the value that fills it.
+const cssInline = css`
+    span {
+	border-radius: 0.25rem;
+	padding: 0 0.35em;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+    }
+`;
+
+customElements.define("x-group", class extends LitElement {
+    static properties = {
+	type: {}
+    }
+    static styles = [cssInline, css`
+	span {
+	    ${cssBackgroundGradient()}
+	    display: inline-block;
+	}
+    `]
+    constructor() {
+	super();
+	/** @type {string} */
+	this.type = "";
+    }
+    render() {
+	return html`<span><x-icon type=${this.type}></x-icon> <slot></slot></span>`;
+    }
+});
+
+customElements.define("x-function-call", class extends LitElement {
+    render() {
+	return html`<x-group type="functionCall"><slot></slot></x-group>`;
+    }
+});
+
+customElements.define("x-map-literal", class extends LitElement {
+    render() {
+	return html`<x-group type="mapLiteral"><slot></slot></x-group>`;
+    }
+});
+
+customElements.define("x-slot", class extends LitElement {
+    static styles = [cssInline, css`
+	span {
+	    ${cssBackgroundGradient(1, true)}
+	    display: inline-block;
+	}
+    `]
+    render() {
+	return html`<span><slot></slot></span>`;
+    }
+});
+
+/** A slot's name, flagged, followed by what fills the slot. */
+customElements.define("x-named-slot", class extends LitElement {
+    static properties = {
+	name: {},
+    }
+    static styles = css`
+	:host {
+	    display: inline-block;
+	    white-space: nowrap;
+	    border-radius: 0.25rem;
+	    padding-left: ${cssSpaceUnit};
+	    ${cssBackgroundGradient()}
+	}
+    `
+    constructor() {
+	super();
+	/** @type {string} */
+	this.name = "";
+    }
+    render() {
+	return html`<x-icon type="slotName"></x-icon> ${this.name} <slot></slot>`;
+    }
+});
+
+customElements.define("x-tagged-union", class extends LitElement {
+    static properties = {
+	name: {}
+    }
+    constructor() {
+	super();
+	/** @type {string} */
+	this.name = "";
+    }
+    render() {
+	return html`
+	    <span><span>${this.name}</span><slot></slot></span>
+	`;
+    }
+});
+
+customElements.define("x-tagged-union-variant", class extends LitElement {
+    static properties = {
+	name: {}
+    }
+    constructor() {
+	super();
+	/** @type {string} */
+	this.name = "";
+    }
+    render() {
+	return html`
+	    <span><span>${this.name}</span><slot></slot></span>
+	`;
+    }
+});
+
+customElements.define("x-inline-comment", class extends LitElement {
+    // todo: render as call out
+    render() {
+	return html`
+	    <span><slot></slot></span>
+	`;
+    }
+});
+
+const example = functionLiteral(
+    [
+	importedModule("flow control",
+	    mapLiteral("yield", slot(reference("Any"))),
+	    mapLiteral("define", slot(reference("Map")), "as", slot(reference("Function"))),
+	    mapLiteral("if", slot(reference("Boolean")), "then", slot(reference("Function"))),
+	),
+	importedModule("streams",
+	    mapLiteral("latest from", slot(reference("Stream"))),
+	    mapLiteral("for each", slot(reference("Map")), "react with", slot(reference("Function"))),
+	),
+	importedModule("error handling",
+	    taggedUnion("Result", mapLiteral("Ok", slot(reference("Any")))),
+	    mapLiteral("invariant:", slot(reference("Boolean")), "because", slot(reference("String"))),
+	),
+	importedModule("game engine",
+	    taggedUnion("Behaviors", mapLiteral("Increment Y Velocity")),
+	    mapLiteral("Player State Stream"),
+	    mapLiteral(slot(reference("Player")), "is alive"),
+	    mapLiteral(slot(reference("Player")), "is on ground"),
+	),
+	importedModule("input",
+	    mapLiteral("Key"),
+	    mapLiteral("keypress with", slot(reference("Key"))),
+	),
+    ],
+    [],
+    body(
+	functionCall(
+	    "define",
+	    mapLiteral(
+		"bind", namedSlot("key", reference("Key")), "to jump behavior using", namedSlot("player state stream", reference("Player State Stream"))
+	    ),
+	    "as",
+	    functionLiteral(
+		[],
+		[],
+		body(
+		    functionCall(
+			"for each",
+			mapLiteral(slot(functionCall("keypress with", reference("key")))),
+			"react with",
+			functionLiteral(
+			    [],
+			    [
+				namedSlot("player", functionCall("latest from", reference("player state stream")))
+			    ],
+			    body(
+				functionCall("invariant:", functionCall(reference("player"), "is alive"), "because", stringLiteral("Dead players cannot jump")),
+				comment("Aborts the reaction if the condition is false"),
+				functionCall(
+				    "if", functionCall(reference("player"), "is on ground"), "then",
+				    functionLiteral(
+					[],
+					[],
+					body(
+					    functionCall("yield", functionCall("Ok", reference("Increment Y Velocity")))
+					)
+				    )
+				)
+			    )
+			)
+		    )
+		)
+	    )
+	)
+    )
+);
+
+// Views: pure functions from AST nodes to templates. Each tree node is an x-node, with an icon,
+// inline content in the "label" slot, a context menu of things that can be added, and child nodes.
+
+/**
+ * @param {{type: string, disabled: boolean}[]} actions
+ * @returns {TemplateResult}
+ */
+function viewMenu(actions) {
+    return html`<x-context-menu slot="menu">${actions.map(({type, disabled}) => html`
+	<x-context-menu-action ?disabled=${disabled}>Add <x-icon type=${type}></x-icon></x-context-menu-action>
+    `)}</x-context-menu>`;
+}
+
+/**
+ * The parts of a map literal or function call, inline, separated by spaces.
+ * @param {(string | Slot | NamedSlot | Value)[]} parts
+ * @returns {TemplateResult[]}
+ */
+function viewParts(parts) {
+    return parts.map((part, i) => html`${i > 0 ? " " : ""}${isString(part) ? part : viewPart(part)}`);
+}
+
+/**
+ * A non-text part: a map's slots, or a call's arguments, which fill the callee's slots.
+ * @param {Slot | NamedSlot | Value} part
+ * @returns {TemplateResult | string}
+ */
+function viewPart(part) {
+    switch (part.kind) {
+	case "namedSlot": return html`<x-named-slot name=${part.name}>${viewFill(part.value)}</x-named-slot>`;
+	case "slot": return viewFill(part.value);
+	default: return viewFill(part);
+    }
+}
+
+/**
+ * What fills a slot. A call or map literal fills the hole itself, so it is shown as its own group;
+ * a function literal is shown by its icon, its node following the call's line (see viewCall);
+ * anything else (a type, a reference, a string) is shown in the hole.
+ * @param {Value} value
+ * @returns {TemplateResult | string}
+ */
+function viewFill(value) {
+    switch (value.kind) {
+	case "functionCall":
+	case "mapLiteral":
+	case "functionLiteral":
+	    return viewValue(value);
+	default: return html`<x-slot>${viewValue(value)}</x-slot>`;
+    }
+}
+
+/**
+ * A switch rather than a lookup table, so TypeScript narrows each case to its node type.
+ * @param {Value} value
+ * @returns {TemplateResult | string}
+ */
+function viewValue(value) {
+    switch (value.kind) {
+	case "reference": return value.name;
+	case "stringLiteral": return html`&ldquo;${value.value}&rdquo;`;
+	case "functionCall": return html`<x-function-call>${viewParts(value.parts)}</x-function-call>`;
+	case "mapLiteral": return html`<x-map-literal>${viewParts(value.parts)}</x-map-literal>`;
+	// Function literals are shown as child nodes of the call that takes them (see viewCall).
+	case "functionLiteral": return "";
+    }
+}
+
+/**
+ * @param {FunctionLiteral} fn
+ * @param {boolean} isModule
+ * @returns {TemplateResult}
+ */
+function viewFunctionLiteral(fn, isModule) {
+    const hasImports = fn.imports.length > 0;
+    const hasIntermediates = fn.intermediates.length > 0;
+    return html`
+	<x-node parent ?root=${isModule}>
+	    <x-icon type="functionLiteral" slot="icon"></x-icon>
+	    ${viewMenu([
+		{type: "imports", disabled: hasImports},
+		{type: "intermediates", disabled: hasIntermediates},
+		{type: "body", disabled: true}
+	    ])}
+	    ${hasImports ? viewImports(fn.imports) : nothing}
+	    ${hasIntermediates ? viewIntermediates(fn.intermediates) : nothing}
+	    ${viewBody(fn.body)}
+	</x-node>
+    `;
+}
+
+/** @param {ImportedModule[]} importedModules */
+function viewImports(importedModules) {
+    return html`
+	<x-node parent>
+	    <x-icon type="imports" slot="icon"></x-icon>
+	    ${viewMenu([{type: "importedModule", disabled: false}])}
+	    ${importedModules.map(viewImportedModule)}
+	</x-node>
+    `;
+}
+
+/** @param {ImportedModule} importedModule */
+function viewImportedModule(importedModule) {
+    return html`
+	<x-node parent name=${importedModule.moduleId}>
+	    <x-icon type="importedModule" slot="icon"></x-icon>
+	    ${viewMenu([{type: "importedValue", disabled: false}])}
+	    ${importedModule.imports.map((signature) => html`
+		<x-node>
+		    <x-icon type="importedValue" slot="icon"></x-icon>
+		    <span slot="label">${viewImportedValue(signature)}</span>
+		</x-node>
+	    `)}
+	</x-node>
+    `;
+}
+
+/** @param {MapLiteral | TaggedUnion} signature */
+function viewImportedValue(signature) {
+    if (signature.kind === "taggedUnion") {
+	return html`<x-tagged-union name=${signature.name}>${signature.variants.map((variant) => html`
+	    <x-tagged-union-variant>${viewParts(variant.parts)}</x-tagged-union-variant>
+	`)}</x-tagged-union>`;
+    }
+    return viewParts(signature.parts);
+}
+
+/** @param {NamedSlot[]} namedSlots */
+function viewIntermediates(namedSlots) {
+    return html`
+	<x-node parent>
+	    <x-icon type="intermediates" slot="icon"></x-icon>
+	    ${viewMenu([{type: "intermediateId", disabled: false}])}
+	    ${namedSlots.map((namedSlot) => html`
+		<x-node name=${namedSlot.name}>
+		    <x-icon type="intermediateId" slot="icon"></x-icon>
+		    <span slot="label">${viewFill(namedSlot.value)}</span>
+		</x-node>
+	    `)}
+	</x-node>
+    `;
+}
+
+/**
+ * @param {Body} body
+ * @returns {TemplateResult}
+ */
+function viewBody(body) {
+    return html`
+	<x-node parent>
+	    <x-icon type="body" slot="icon"></x-icon>
+	    ${viewMenu([{type: "functionCall", disabled: false}, {type: "comment", disabled: false}])}
+	    ${body.functionCalls.map((item) => item.kind === "comment" ? viewComment(item) : viewCall(item))}
+	</x-node>
+    `;
+}
+
+/** @param {Comment} comment */
+function viewComment(comment) {
+    return html`
+	<x-node>
+	    <x-icon type="comment" slot="icon"></x-icon>
+	    <x-inline-comment slot="label">${comment.text}</x-inline-comment>
+	</x-node>
+    `;
+}
+
+/**
+ * @param {string | Value} part
+ * @returns {part is FunctionLiteral}
+ */
+function isFunctionLiteral(part) {
+    return !isString(part) && part.kind === "functionLiteral";
+}
+
+/**
+ * A call in a body. The function literals it takes become its child nodes.
+ * @param {FunctionCall} call
+ * @returns {TemplateResult}
+ */
+function viewCall(call) {
+    const functionLiterals = call.parts.filter(isFunctionLiteral);
+    return html`
+	<x-node ?parent=${functionLiterals.length > 0}>
+	    <x-icon type="functionCall" slot="icon"></x-icon>
+	    <span slot="label">${viewParts(call.parts)}</span>
+	    ${functionLiterals.map((fn) => viewFunctionLiteral(fn, false))}
+	</x-node>
+    `;
+}
+
+customElements.define("x-example", class extends LitElement {
+    // Render into light DOM, so the page's styles reach the tree.
+    createRenderRoot() {
+	return this;
+    }
+    render() {
+	return viewFunctionLiteral(example, true);
+    }
+});
