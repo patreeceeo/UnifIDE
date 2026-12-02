@@ -71,7 +71,7 @@ test("draws a continuous line down the left of a node's children, leaves include
   const children = island.locator(":scope > x-node");
   await expect(children).toHaveCount(4);
   const boxes = await children.evaluateAll((nodes) => nodes.map((node) => {
-    const box = /** @type {ShadowRoot} */ (node.shadowRoot).querySelector("details, .leaf");
+    const box = /** @type {ShadowRoot} */ (node.shadowRoot).querySelector(".node, .leaf");
     const {left, top, bottom} = /** @type {Element} */ (box).getBoundingClientRect();
     return {left, top, bottom, border: getComputedStyle(/** @type {Element} */ (box)).borderLeftWidth};
   }));
@@ -109,4 +109,32 @@ test("shows a call's comment in a speech bubble until a click elsewhere", async 
   await expect(comment).toBeVisible();
   await button.click();
   await expect(comment).toBeHidden();
+});
+
+test("toggles a node with its clamshell only", async ({ page }) => {
+  const imports = page.locator('x-node:has(> x-icon[slot="icon"][type="imports"])');
+  const flowControl = imports.locator('x-node[name="flow control"]');
+  const value = flowControl.locator("x-node").first();
+  await expect(value).toBeVisible();
+
+  // Clicking the summary anywhere but the clamshell leaves the node open.
+  await imports.locator(':scope > x-icon[slot="icon"]').click();
+  await expect(value).toBeVisible();
+  await expect(imports.getByRole("button", { name: "collapse" }).first()).toHaveAttribute("aria-expanded", "true");
+
+  // The clamshell collapses it, and expands it again.
+  await flowControl.getByRole("button", { name: "collapse" }).first().click();
+  await expect(value).toBeHidden();
+  const expand = flowControl.getByRole("button", { name: "expand" }).first();
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
+  await expand.click();
+  await expect(value).toBeVisible();
+
+  // The clamshell works from the keyboard too.
+  const collapse = flowControl.getByRole("button", { name: "collapse" }).first();
+  await collapse.focus();
+  await page.keyboard.press("Enter");
+  await expect(value).toBeHidden();
+  await page.keyboard.press("Space");
+  await expect(value).toBeVisible();
 });

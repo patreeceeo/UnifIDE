@@ -57,11 +57,15 @@ const cssBubblePaper = css`rgb(242 246 250)`;
 /** The line down the left of child nodes, linking them to their parent's clamshell. */
 const cssTreeLineColor = css`rgb(255 255 255 / 0.2)`;
 
+// A node of the tree: a row, with a clamshell button for a node with children that expands and
+// collapses them. Not <details> and <summary>: the row holds buttons of its own, which a <summary>
+// can't reliably offer to keyboard and assistive technology users.
 customElements.define("x-node", class extends LitElement {
     static properties = {
 	name: {},
 	root: {type: Boolean},
 	parent: {type: Boolean, reflect: true},
+	open: {state: true},
 	hasChildren: {state: true}
     }
 
@@ -73,8 +77,15 @@ customElements.define("x-node", class extends LitElement {
 	this.root = false;
 	/** @type {boolean} */
 	this.parent = false;
+	/** Whether the child nodes are expanded. @type {boolean} */
+	this.open = true;
 	/** Whether there are child nodes, whose line to link the clamshell to. @type {boolean} */
 	this.hasChildren = false;
+    }
+
+    /** Toggles the node: the clamshell is the only control that does. */
+    onToggleClick() {
+	this.open = !this.open;
     }
 
     /** @param {Event} event */
@@ -84,48 +95,47 @@ customElements.define("x-node", class extends LitElement {
     }
 
     static styles = [cssGlyph, css`
-	summary {
+	.summary {
 	    display: flex;
 	    align-items: center;
 	    padding: ${cssSpaceUnit} ${cssSpaceUnit};
 	}
-	summary:hover {
+	.summary:hover {
 	    background-color: rgb(255 255 255 / 0.1);
 	}
 	/* Every node but the root is indented under its parent, its left border making the line down
-	   the left of its parent's child nodes. A leaf has no details, so .leaf does the same for it. */
-	details, .leaf {
+	   the left of its parent's child nodes. */
+	.node, .leaf {
 	    margin-left: calc(2 * ${cssSpaceUnit} - 1px);
 	    border-left: 1px solid ${cssTreeLineColor};
 	}
-	details {
-	    display: block;
+	.node {
 	    font-family: monospace;
 	    background-color: rgb(0 67 110);
 	}
-	details.root {
+	.node.root {
 	    border-radius: 0.25rem;
 	    margin-right: ${cssSpaceUnit};
 	    border: none;
 	}
-	details summary {
-	    cursor: pointer;
-	}
-	/* Opening and closing slide the content: its one row grows from 0fr to 1fr, and the slot
-	   holding the child nodes is clipped to it. content-visibility switches discretely, so the
-	   content stays visible while it slides closed (WebKit hides it at once, so it only slides
-	   open). Browsers without ::details-content open and close instantly. */
-	details::details-content {
+	/* Expanding and collapsing slide the child nodes: their one row grows from 0fr to 1fr, and the
+	   slot holding them is clipped to it. Collapsed, they are hidden, once they have slid closed
+	   (visibility stays visible until a transition to hidden ends), and inert from the start, so
+	   they can't be focused or reached by assistive technology. Expanded, they inherit their
+	   visibility, so a node expanded inside a collapsed one stays hidden. */
+	.children {
 	    display: grid;
 	    grid-template-rows: 0fr;
-	    transition: grid-template-rows 0.25s ease, content-visibility 0.25s allow-discrete;
+	    visibility: hidden;
+	    transition: grid-template-rows 0.25s ease, visibility 0.25s;
 	}
-	details[open]::details-content {
+	.node.open > .children {
 	    grid-template-rows: 1fr;
+	    visibility: inherit;
 	}
 	/* A grid item is at least as big as its content by default: let it shrink to the row, and to
 	   the node's width, so wide content wraps or overflows inside its own node instead. */
-	details > slot {
+	.children > slot {
 	    display: block;
 	    min-height: 0;
 	    min-width: 0;
@@ -134,7 +144,7 @@ customElements.define("x-node", class extends LitElement {
 	/* The line down the left of the child nodes ends in a foot, like a bracket, marking where the
 	   node ends. It sits in the flow after the last child, under the line, and its height
 	   separates it from the feet of nodes nested inside, which would otherwise end level with it. */
-	details > slot::after {
+	.children > slot::after {
 	    content: "";
 	    display: block;
 	    margin-left: calc(2 * ${cssSpaceUnit} - 1px);
@@ -143,29 +153,45 @@ customElements.define("x-node", class extends LitElement {
 	    border-top: 1px solid ${cssTreeLineColor};
 	}
 	@media (prefers-reduced-motion: reduce) {
-	    details::details-content {
+	    .children {
 		transition: none;
 	    }
 	}
-	/* The disclosure marker: a closed clamshell while collapsed, an open one while expanded.
-	   Decorative: the summary already announces whether it is expanded. */
+	/* The clamshell: a button showing a closed clamshell while collapsed, an open one while
+	   expanded. Only it toggles the node. */
 	.marker {
 	    display: flex;
 	    align-self: stretch;
 	    align-items: center;
 	    position: relative;
-	    margin-right: ${cssSpaceUnit};
+	    margin: 0 ${cssSpaceUnit} 0 0;
+	    padding: 0;
+	    border: none;
+	    background: none;
+	    color: inherit;
+	    font: inherit;
+	    cursor: pointer;
+	}
+	.marker:focus-visible {
+	    outline: 2px solid currentColor;
+	    outline-offset: 2px;
+	}
+	.glyph {
+	    display: flex;
+	}
+	.node.open .glyph.closed, .node:not(.open) .glyph.open {
+	    display: none;
 	}
 	/* A horizontal line links each clamshell but the root's to the line on its left, its node's
 	   border: from the border to 1px short of the glyph, through the middle of the 1.5em box,
 	   where the glyph's left edge is 45.8/1000 (closed) or 62.3/1000 (open) of its height in. */
-	.marker.closed {
+	.marker {
 	    --glyph-left: calc(1.5em * 45.8 / 1000);
 	}
-	.marker.open {
+	.node.open > .summary > .marker {
 	    --glyph-left: calc(1.5em * 62.3 / 1000);
 	}
-	details:not(.root) > summary > .marker::before {
+	.node:not(.root) > .summary > .marker::before {
 	    content: "";
 	    position: absolute;
 	    left: calc(-1 * ${cssSpaceUnit});
@@ -179,7 +205,7 @@ customElements.define("x-node", class extends LitElement {
 	   bottom of its 1.5em box, centred in the marker. It sits where the children's borders do, 2
 	   space units less 1px from the summary's left. (CSS can't tell whether a slot has children
 	   in every browser, so they are counted on slotchange.) */
-	details.has-children[open] > summary > .marker.open::after {
+	.node.open.has-children > .summary > .marker::after {
 	    content: "";
 	    position: absolute;
 	    left: calc(${cssSpaceUnit} - 1px);
@@ -188,11 +214,8 @@ customElements.define("x-node", class extends LitElement {
 	    bottom: calc(-1 * ${cssSpaceUnit});
 	    background: ${cssTreeLineColor};
 	}
-	details[open] > summary .closed, details:not([open]) > summary .open {
-	    display: none;
-	}
 	/* A leaf has no clamshell: its icon sits just two space units in from the line. */
-	.leaf > summary {
+	.leaf > .summary {
 	    padding-left: calc(2 * ${cssSpaceUnit});
 	}
 	.name {
@@ -206,7 +229,7 @@ customElements.define("x-node", class extends LitElement {
 	    flex: 0 1 auto;
 	    display: none;
 	}
-	details[open] .right, .leaf .right {
+	.node.open > .summary > .right, .leaf .right {
 	    display: flex;
 	    align-items: center;
 	    gap: ${cssSpaceUnit};
@@ -228,11 +251,19 @@ customElements.define("x-node", class extends LitElement {
 		<slot name="comment"></slot>
 		<slot name="menu"></slot>
 	    </div>`;
-	const markers = html`<span class="marker closed">${closedClamshell}</span><span class="marker open">${openClamshell}</span>`;
 
 	return this.parent ? html`
-	    <details open class=${classMap({root: this.root, "has-children": this.hasChildren})}><summary>${markers}${summary}</summary><slot @slotchange=${this.onChildrenChange}></slot></details>
-	` : html`<div class="leaf"><summary>${summary}</summary><slot></slot></div>`;
+	    <div class=${classMap({node: true, root: this.root, open: this.open, "has-children": this.hasChildren})}>
+		<div class="summary">
+		    <button type="button" class="marker" aria-expanded=${this.open ? "true" : "false"} aria-controls="children"
+			aria-label=${this.open ? "collapse" : "expand"} @click=${this.onToggleClick}>
+			<span class="glyph closed">${closedClamshell}</span><span class="glyph open">${openClamshell}</span>
+		    </button>
+		    ${summary}
+		</div>
+		<div class="children" id="children" ?inert=${!this.open}><slot @slotchange=${this.onChildrenChange}></slot></div>
+	    </div>
+	` : html`<div class="leaf"><div class="summary">${summary}</div><slot></slot></div>`;
     }
 });
 
@@ -704,7 +735,7 @@ function viewFunctionLiteral(fn, isModule) {
     return html`
 	<x-node parent ?root=${isModule}>
 	    <x-icon type="functionLiteral" slot="icon"></x-icon>
-	    <span slot="label">Function</span>
+	    <span slot="label">${isModule ? "Module" : "Function"}</span>
 	    ${viewMenu([
 		{type: "imports", disabled: hasImports},
 		{type: "intermediates", disabled: hasIntermediates},
