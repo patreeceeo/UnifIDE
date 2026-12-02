@@ -92,6 +92,31 @@ customElements.define("x-node", class extends LitElement {
 	details summary {
 	    cursor: pointer;
 	}
+	/* Opening and closing slide the content: its one row grows from 0fr to 1fr, and the slot
+	   holding the child nodes is clipped to it. content-visibility switches discretely, so the
+	   content stays visible while it slides closed (WebKit hides it at once, so it only slides
+	   open). Browsers without ::details-content open and close instantly. */
+	details::details-content {
+	    display: grid;
+	    grid-template-rows: 0fr;
+	    transition: grid-template-rows 0.25s ease, content-visibility 0.25s allow-discrete;
+	}
+	details[open]::details-content {
+	    grid-template-rows: 1fr;
+	}
+	/* A grid item is at least as big as its content by default: let it shrink to the row, and to
+	   the node's width, so wide content wraps or overflows inside its own node instead. */
+	details > slot {
+	    display: block;
+	    min-height: 0;
+	    min-width: 0;
+	    overflow-y: clip;
+	}
+	@media (prefers-reduced-motion: reduce) {
+	    details::details-content {
+		transition: none;
+	    }
+	}
 	/* The disclosure marker: a closed clamshell while collapsed, an open one while expanded.
 	   Decorative: the summary already announces whether it is expanded. */
 	.marker {
