@@ -20,12 +20,27 @@ test("renders the example function's tree", async ({ page }) => {
 test("offers to add only what a scope doesn't have yet", async ({ page }) => {
   const topScope = page.locator("x-example > x-node");
   const actions = topScope.locator(":scope > x-context-menu > x-context-menu-action");
-  // The top scope has imports, but no intermediates; calls and comments can always be added.
-  await expect(actions).toHaveCount(4);
+  // The top scope has imports, but no intermediates; calls can always be added.
+  await expect(actions).toHaveCount(3);
   await expect(actions.nth(0)).toHaveAttribute("disabled");
   await expect(actions.nth(1)).not.toHaveAttribute("disabled");
   await expect(actions.nth(2)).not.toHaveAttribute("disabled");
-  await expect(actions.nth(3)).not.toHaveAttribute("disabled");
+  // Comments are added to calls, not to functions.
+  await expect(page.locator('x-node[parent] > x-context-menu x-icon[type="comment"]')).toHaveCount(0);
+});
+
+test("offers to add a comment to every call that doesn't have one", async ({ page }) => {
+  const calls = page.locator('x-node:has(> x-icon[slot="icon"][type="functionCall"])');
+  // define, for each, invariant, if and yield.
+  await expect(calls).toHaveCount(5);
+  for (const call of await calls.all()) {
+    const addComment = call.getByRole("button", { name: "Add comment" });
+    const hasComment = await call.locator(":scope > x-comment").count() > 0;
+    // Either the call's comment, or a button to add one: never both.
+    await expect(addComment).toHaveCount(hasComment ? 0 : 1);
+  }
+  const invariant = calls.filter({ has: page.locator(":scope > [slot=label]", { hasText: "invariant:" }) });
+  await expect(invariant.locator(":scope > x-comment")).toHaveCount(1);
 });
 
 test("puts a function's calls directly in its node, with no node for its body", async ({ page }) => {

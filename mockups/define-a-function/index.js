@@ -211,6 +211,10 @@ customElements.define("x-node", class extends LitElement {
 	    align-items: center;
 	    gap: ${cssSpaceUnit};
 	}
+	/* A leaf has just one button there: the label wraps rather than squeezing it. */
+	.leaf .right {
+	    flex-shrink: 0;
+	}
     `];
 
     render() {
@@ -704,8 +708,7 @@ function viewFunctionLiteral(fn, isModule) {
 	    ${viewMenu([
 		{type: "imports", disabled: hasImports},
 		{type: "intermediates", disabled: hasIntermediates},
-		{type: "functionCall", disabled: false},
-		{type: "comment", disabled: false}
+		{type: "functionCall", disabled: false}
 	    ])}
 	    ${hasImports ? viewImports(fn.imports) : nothing}
 	    ${hasIntermediates ? viewIntermediates(fn.intermediates) : nothing}
@@ -821,7 +824,7 @@ function isFunctionLiteral(part) {
 /**
  * A call in a body: a leaf, followed by the nodes of the function literals it takes. They follow
  * it at the same level rather than nesting in it, so a call taking a function adds no indentation.
- * A comment on the call is behind a button at its top right.
+ * A comment on the call is behind a button at its top right; without one, a call offers to add one.
  * @param {FunctionCall} call
  * @param {CommentOnCall} comment
  * @returns {TemplateResult[]}
@@ -832,7 +835,9 @@ function viewCall(call, comment) {
 	    <x-node>
 		<x-icon type="functionCall" slot="icon"></x-icon>
 		<span slot="label">${viewParts(call.parts)}</span>
-		${comment.kind === "some" ? html`<x-comment slot="comment">${comment.comment.text}</x-comment>` : nothing}
+		${comment.kind === "some"
+		    ? html`<x-comment slot="comment">${comment.comment.text}</x-comment>`
+		    : viewMenu([{type: "comment", disabled: false}])}
 	    </x-node>
 	`,
 	...call.parts.filter(isFunctionLiteral).map((fn) => viewFunctionLiteral(fn, false))
