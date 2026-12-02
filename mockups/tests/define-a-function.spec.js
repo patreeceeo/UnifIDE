@@ -33,17 +33,30 @@ test("puts a function's calls directly in its node, with no node for its body", 
   const topScope = page.locator("x-example > x-node");
   // The top scope's children: its imports, then the call to define.
   const children = topScope.locator(":scope > x-node");
-  await expect(children).toHaveCount(2);
+  await expect(children).toHaveCount(3);
   await expect(children.nth(0).locator(':scope > x-icon[slot="icon"]')).toHaveAttribute("type", "imports");
   await expect(children.nth(1).locator(':scope > x-icon[slot="icon"]')).toHaveAttribute("type", "functionCall");
   await expect(page.locator('x-icon[type="body"]')).toHaveCount(0);
 });
 
+test("follows a call with the functions it takes, rather than nesting them in it", async ({ page }) => {
+  const topScope = page.locator("x-example > x-node");
+  const children = topScope.locator(":scope > x-node");
+  // The call to define is a leaf, with no clamshell; the function it defines follows it.
+  await expect(children.nth(1)).not.toHaveAttribute("parent");
+  await expect(children.nth(2)).toHaveAttribute("parent");
+  await expect(children.nth(2).locator(':scope > x-icon[slot="icon"]')).toHaveAttribute("type", "functionLiteral");
+  await expect(page.locator('x-node[parent] > x-icon[slot="icon"][type="functionCall"]')).toHaveCount(0);
+  // The call shows an island where it takes the function.
+  await expect(children.nth(1).locator('[slot="label"] x-icon[type="functionLiteral"]')).toHaveCount(1);
+});
+
 test("draws a continuous line down the left of a node's children, leaves included", async ({ page }) => {
-  // The function given to "for each" holds intermediates, two leaves and an if call.
+  // The function given to "for each" holds intermediates, three leaves (two calls and a comment),
+  // and the function given to if.
   const island = page.locator('x-node:has(> x-node > x-icon[slot="icon"][type="intermediates"])');
   const children = island.locator(":scope > x-node");
-  await expect(children).toHaveCount(4);
+  await expect(children).toHaveCount(5);
   const boxes = await children.evaluateAll((nodes) => nodes.map((node) => {
     const box = /** @type {ShadowRoot} */ (node.shadowRoot).querySelector("details, .leaf");
     const {left, top, bottom} = /** @type {Element} */ (box).getBoundingClientRect();

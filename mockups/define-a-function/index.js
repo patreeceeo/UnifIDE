@@ -525,7 +525,8 @@ function viewPart(part) {
 
 /**
  * What fills a slot. A call or map literal fills the hole itself, so it is shown as its own group;
- * a function literal is shown by its icon, its node following the call's line (see viewCall);
+ * a function literal is shown by its icon, standing in for its node, which follows the call's
+ * (see viewCall);
  * anything else (a type, a reference, a string) is shown in the hole.
  * @param {Value} value
  * @returns {TemplateResult | string}
@@ -551,8 +552,8 @@ function viewValue(value) {
 	case "stringLiteral": return html`&ldquo;${value.value}&rdquo;`;
 	case "functionCall": return html`<x-function-call>${viewParts(value.parts)}</x-function-call>`;
 	case "mapLiteral": return html`<x-map-literal>${viewParts(value.parts)}</x-map-literal>`;
-	// Function literals are shown as child nodes of the call that takes them (see viewCall).
-	case "functionLiteral": return "";
+	// A function literal's icon marks where it goes; its node follows the call (see viewCall).
+	case "functionLiteral": return html`<x-icon type="functionLiteral"></x-icon>`;
     }
 }
 
@@ -637,12 +638,13 @@ function viewIntermediates(namedSlots) {
 }
 
 /**
- * A body's calls and comments, as nodes in its function literal's node.
+ * A body's calls, each followed by the function literals it takes, and comments, as nodes in
+ * its function literal's node.
  * @param {Body} body
  * @returns {TemplateResult[]}
  */
 function viewBody(body) {
-    return body.functionCalls.map((item) => item.kind === "comment" ? viewComment(item) : viewCall(item));
+    return body.functionCalls.flatMap((item) => item.kind === "comment" ? [viewComment(item)] : viewCall(item));
 }
 
 /** @param {Comment} comment */
@@ -664,19 +666,21 @@ function isFunctionLiteral(part) {
 }
 
 /**
- * A call in a body. The function literals it takes become its child nodes.
+ * A call in a body: a leaf, followed by the nodes of the function literals it takes. They follow
+ * it at the same level rather than nesting in it, so a call taking a function adds no indentation.
  * @param {FunctionCall} call
- * @returns {TemplateResult}
+ * @returns {TemplateResult[]}
  */
 function viewCall(call) {
-    const functionLiterals = call.parts.filter(isFunctionLiteral);
-    return html`
-	<x-node ?parent=${functionLiterals.length > 0}>
-	    <x-icon type="functionCall" slot="icon"></x-icon>
-	    <span slot="label">${viewParts(call.parts)}</span>
-	    ${functionLiterals.map((fn) => viewFunctionLiteral(fn, false))}
-	</x-node>
-    `;
+    return [
+	html`
+	    <x-node>
+		<x-icon type="functionCall" slot="icon"></x-icon>
+		<span slot="label">${viewParts(call.parts)}</span>
+	    </x-node>
+	`,
+	...call.parts.filter(isFunctionLiteral).map((fn) => viewFunctionLiteral(fn, false))
+    ];
 }
 
 customElements.define("x-example", class extends LitElement {
