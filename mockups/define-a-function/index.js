@@ -89,6 +89,9 @@ customElements.define("x-node", class extends LitElement {
 	    align-items: center;
 	    padding: ${cssSpaceUnit} ${cssSpaceUnit};
 	}
+	summary:hover {
+	    background-color: rgb(255 255 255 / 0.1);
+	}
 	/* Every node but the root is indented under its parent, its left border making the line down
 	   the left of its parent's child nodes. A leaf has no details, so .leaf does the same for it. */
 	details, .leaf {
