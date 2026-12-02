@@ -571,6 +571,7 @@ function viewFunctionLiteral(fn, isModule) {
     return html`
 	<x-node parent ?root=${isModule}>
 	    <x-icon type="functionLiteral" slot="icon"></x-icon>
+	    <span slot="label">Function</span>
 	    ${viewMenu([
 		{type: "imports", disabled: hasImports},
 		{type: "intermediates", disabled: hasIntermediates},
@@ -589,6 +590,7 @@ function viewImports(importedModules) {
     return html`
 	<x-node parent>
 	    <x-icon type="imports" slot="icon"></x-icon>
+	    <span slot="label">Import${importedModules.length > 1 ? "s" : ""}</span>
 	    ${viewMenu([{type: "importedModule", disabled: false}])}
 	    ${importedModules.map(viewImportedModule)}
 	</x-node>
@@ -626,6 +628,7 @@ function viewIntermediates(namedSlots) {
     return html`
 	<x-node parent>
 	    <x-icon type="intermediates" slot="icon"></x-icon>
+	    <span slot="label">Intermediate Value${namedSlots.length > 1 ? "s" : ""}</span>
 	    ${viewMenu([{type: "intermediateId", disabled: false}])}
 	    ${namedSlots.map((namedSlot) => html`
 		<x-node name=${namedSlot.name}>
