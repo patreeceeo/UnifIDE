@@ -256,17 +256,17 @@ customElements.define("x-context-menu-action", class extends LitElement {
 	    cursor: pointer;
 	    border-radius: 0.25rem;
 	    border: none;
-	    ${cssBackgroundGradient(0.9)}
+	    ${cssBackgroundGradient(1)}
 	}
 	button:not(:disabled):hover {
-	    ${cssBackgroundGradient(1)}
+	    filter: saturate(3) brightness(2);
 	}
 	button:active:hover {
 	    ${cssBackgroundGradient(1, true)}
 	}
 	button:disabled {
 	    cursor: not-allowed;
-	    color: rgb(255 255 255 / 0.25);
+	    filter: grayscale(1);
 	}
     `
     constructor() {
