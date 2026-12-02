@@ -1,4 +1,5 @@
 import {LitElement, css, html, nothing} from "lit";
+import {classMap} from "lit/directives/class-map.js";
 import {isString, safeGet} from "./utils.js";
 import {
     closedClamshell, containerShip, cube, flag, footprints, island, openClamshell, shippingContainer,
@@ -48,11 +49,15 @@ const cssGlyph = css`
     }
 `;
 
+/** The line down the left of child nodes, linking them to their parent's clamshell. */
+const cssTreeLineColor = css`rgb(255 255 255 / 0.2)`;
+
 customElements.define("x-node", class extends LitElement {
     static properties = {
 	name: {},
 	root: {type: Boolean},
-	parent: {type: Boolean, reflect: true}
+	parent: {type: Boolean, reflect: true},
+	firstChildIsParent: {state: true}
     }
 
     constructor() {
@@ -63,6 +68,14 @@ customElements.define("x-node", class extends LitElement {
 	this.root = false;
 	/** @type {boolean} */
 	this.parent = false;
+	/** Whether the first child node is a parent too, so it has a line to link to. @type {boolean} */
+	this.firstChildIsParent = false;
+    }
+
+    /** @param {Event} event */
+    onChildrenChange(event) {
+	const slot = /** @type {HTMLSlotElement} */ (event.target);
+	this.firstChildIsParent = slot.assignedElements().slice(0, 1).some((child) => child.hasAttribute("parent"));
     }
 
     static styles = [cssGlyph, css`
@@ -72,17 +85,11 @@ customElements.define("x-node", class extends LitElement {
 	    padding: ${cssSpaceUnit} ${cssSpaceUnit};
 	}
 	details {
-	    margin-left: ${cssSpaceUnit};
+	    margin-left: calc(2 * ${cssSpaceUnit} - 1px);
 	    display: block;
 	    font-family: monospace;
-	    ${cssBackgroundGradient()}
-	    border-radius: 0.25rem;
-	}
-	details[open] {
-	    background: none;
+	    border-left: 1px solid ${cssTreeLineColor};
 	    background-color: rgb(0 67 110);
-	    border-left: 1px solid rgb(255 255 255 / 0.2);
-	    border-radius: 0;
 	}
 	details.root {
 	    border-radius: 0.25rem;
@@ -121,7 +128,42 @@ customElements.define("x-node", class extends LitElement {
 	   Decorative: the summary already announces whether it is expanded. */
 	.marker {
 	    display: flex;
+	    align-self: stretch;
+	    align-items: center;
+	    position: relative;
 	    margin-right: ${cssSpaceUnit};
+	}
+	/* The line down the left of the child nodes is their border, which starts below the summary.
+	   When the first child node has one, extend it up to 1px below the open clamshell: the
+	   clamshell's glyph ends 0.393em above the bottom of its 1.5em box, centred in the marker.
+	   It sits where the child's border does, 2 space units less 1px from the summary's left.
+	   (Chromium doesn't match :host(:has(...)), so the first child is checked on slotchange.) */
+	/* A horizontal line links each clamshell but the root's to the line on its left, its node's
+	   border: from the border to 1px short of the glyph, through the middle of the 1.5em box,
+	   where the glyph's left edge is 45.8/1000 (closed) or 62.3/1000 (open) of its height in. */
+	.marker.closed {
+	    --glyph-left: calc(1.5em * 45.8 / 1000);
+	}
+	.marker.open {
+	    --glyph-left: calc(1.5em * 62.3 / 1000);
+	}
+	details:not(.root) > summary > .marker::before {
+	    content: "";
+	    position: absolute;
+	    left: calc(-1 * ${cssSpaceUnit});
+	    width: calc(${cssSpaceUnit} + var(--glyph-left) - 1px);
+	    top: 50%;
+	    height: 1px;
+	    background: ${cssTreeLineColor};
+	}
+	details.first-child-is-parent[open] > summary > .marker.open::after {
+	    content: "";
+	    position: absolute;
+	    left: calc(${cssSpaceUnit} - 1px);
+	    width: 0.9px;
+	    top: calc(50% + 0.75em - 0.393em + 1px);
+	    bottom: calc(-1 * ${cssSpaceUnit});
+	    background: ${cssTreeLineColor};
 	}
 	details[open] > summary .closed, details:not([open]) > summary .open {
 	    display: none;
@@ -155,7 +197,7 @@ customElements.define("x-node", class extends LitElement {
 	const markers = html`<span class="marker closed">${closedClamshell}</span><span class="marker open">${openClamshell}</span>`;
 
 	return this.parent ? html`
-	    <details open class="${this.root ? "root" : ""}"><summary>${markers}${summary}</summary><slot></slot></details>
+	    <details open class=${classMap({root: this.root, "first-child-is-parent": this.firstChildIsParent})}><summary>${markers}${summary}</summary><slot @slotchange=${this.onChildrenChange}></slot></details>
 	` : html`<summary>${summary}</summary><slot></slot>`;
     }
 });
