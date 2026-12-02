@@ -2,7 +2,7 @@ import {LitElement, css, html, nothing} from "lit";
 import {classMap} from "lit/directives/class-map.js";
 import {isString, safeGet} from "./utils.js";
 import {
-    closedClamshell, containerShip, cube, flag, footprints, island, openClamshell, shippingContainer,
+    closedClamshell, containerShip, cube, flag, island, openClamshell, shippingContainer,
     speechBubble, telephoneReceiver, treasureChest, treasureMap
 } from "./icons.js";
 import {
@@ -221,7 +221,6 @@ customElements.define("x-icon", class extends LitElement {
 	intermediates: {icon: treasureMap, label: "intermediates"},
 	intermediateId: {icon: flag, label: "intermediate name"},
 	intermediateValue: {icon: treasureChest, label: "intermediate value"},
-	body: {icon: footprints, label: "body"},
 	functionCall: {icon: telephoneReceiver, label: "function call"},
 	comment: {icon: speechBubble, label: "comment"},
 	mapLiteral: {icon: treasureMap, label: "map literal"},
@@ -538,6 +537,9 @@ function viewValue(value) {
 }
 
 /**
+ * A function literal's node holds its imports and intermediates, if it has any, then its body's
+ * calls and comments directly: every function has exactly one body, so a node for it would only
+ * add a level of nesting.
  * @param {FunctionLiteral} fn
  * @param {boolean} isModule
  * @returns {TemplateResult}
@@ -551,7 +553,8 @@ function viewFunctionLiteral(fn, isModule) {
 	    ${viewMenu([
 		{type: "imports", disabled: hasImports},
 		{type: "intermediates", disabled: hasIntermediates},
-		{type: "body", disabled: true}
+		{type: "functionCall", disabled: false},
+		{type: "comment", disabled: false}
 	    ])}
 	    ${hasImports ? viewImports(fn.imports) : nothing}
 	    ${hasIntermediates ? viewIntermediates(fn.intermediates) : nothing}
@@ -614,17 +617,12 @@ function viewIntermediates(namedSlots) {
 }
 
 /**
+ * A body's calls and comments, as nodes in its function literal's node.
  * @param {Body} body
- * @returns {TemplateResult}
+ * @returns {TemplateResult[]}
  */
 function viewBody(body) {
-    return html`
-	<x-node parent>
-	    <x-icon type="body" slot="icon"></x-icon>
-	    ${viewMenu([{type: "functionCall", disabled: false}, {type: "comment", disabled: false}])}
-	    ${body.functionCalls.map((item) => item.kind === "comment" ? viewComment(item) : viewCall(item))}
-	</x-node>
-    `;
+    return body.functionCalls.map((item) => item.kind === "comment" ? viewComment(item) : viewCall(item));
 }
 
 /** @param {Comment} comment */
