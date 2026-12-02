@@ -38,3 +38,20 @@ test("puts a function's calls directly in its node, with no node for its body", 
   await expect(children.nth(1).locator(':scope > x-icon[slot="icon"]')).toHaveAttribute("type", "functionCall");
   await expect(page.locator('x-icon[type="body"]')).toHaveCount(0);
 });
+
+test("draws a continuous line down the left of a node's children, leaves included", async ({ page }) => {
+  // The function given to "for each" holds intermediates, two leaves and an if call.
+  const island = page.locator('x-node:has(> x-node > x-icon[slot="icon"][type="intermediates"])');
+  const children = island.locator(":scope > x-node");
+  await expect(children).toHaveCount(4);
+  const boxes = await children.evaluateAll((nodes) => nodes.map((node) => {
+    const box = /** @type {ShadowRoot} */ (node.shadowRoot).querySelector("details, .leaf");
+    const {left, top, bottom} = /** @type {Element} */ (box).getBoundingClientRect();
+    return {left, top, bottom, border: getComputedStyle(/** @type {Element} */ (box)).borderLeftWidth};
+  }));
+  for (const [i, box] of boxes.entries()) {
+    expect(box.border).toBe("1px");
+    expect(box.left).toBe(boxes[0].left);
+    if (i > 0) expect(box.top).toBeCloseTo(boxes[i - 1].bottom, 1);
+  }
+});

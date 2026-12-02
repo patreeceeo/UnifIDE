@@ -57,7 +57,7 @@ customElements.define("x-node", class extends LitElement {
 	name: {},
 	root: {type: Boolean},
 	parent: {type: Boolean, reflect: true},
-	firstChildIsParent: {state: true}
+	hasChildren: {state: true}
     }
 
     constructor() {
@@ -68,14 +68,14 @@ customElements.define("x-node", class extends LitElement {
 	this.root = false;
 	/** @type {boolean} */
 	this.parent = false;
-	/** Whether the first child node is a parent too, so it has a line to link to. @type {boolean} */
-	this.firstChildIsParent = false;
+	/** Whether there are child nodes, whose line to link the clamshell to. @type {boolean} */
+	this.hasChildren = false;
     }
 
     /** @param {Event} event */
     onChildrenChange(event) {
 	const slot = /** @type {HTMLSlotElement} */ (event.target);
-	this.firstChildIsParent = slot.assignedElements().slice(0, 1).some((child) => child.hasAttribute("parent"));
+	this.hasChildren = slot.assignedElements().length > 0;
     }
 
     static styles = [cssGlyph, css`
@@ -84,11 +84,15 @@ customElements.define("x-node", class extends LitElement {
 	    align-items: center;
 	    padding: ${cssSpaceUnit} ${cssSpaceUnit};
 	}
-	details {
+	/* Every node but the root is indented under its parent, its left border making the line down
+	   the left of its parent's child nodes. A leaf has no details, so .leaf does the same for it. */
+	details, .leaf {
 	    margin-left: calc(2 * ${cssSpaceUnit} - 1px);
+	    border-left: 1px solid ${cssTreeLineColor};
+	}
+	details {
 	    display: block;
 	    font-family: monospace;
-	    border-left: 1px solid ${cssTreeLineColor};
 	    background-color: rgb(0 67 110);
 	}
 	details.root {
@@ -119,6 +123,17 @@ customElements.define("x-node", class extends LitElement {
 	    min-width: 0;
 	    overflow-y: clip;
 	}
+	/* The line down the left of the child nodes ends in a foot, like a bracket, marking where the
+	   node ends. It sits in the flow after the last child, under the line, and its height
+	   separates it from the feet of nodes nested inside, which would otherwise end level with it. */
+	details > slot::after {
+	    content: "";
+	    display: block;
+	    margin-left: calc(2 * ${cssSpaceUnit} - 1px);
+	    width: ${cssSpaceUnit};
+	    height: calc(${cssSpaceUnit} / 2);
+	    border-top: 1px solid ${cssTreeLineColor};
+	}
 	@media (prefers-reduced-motion: reduce) {
 	    details::details-content {
 		transition: none;
@@ -133,11 +148,6 @@ customElements.define("x-node", class extends LitElement {
 	    position: relative;
 	    margin-right: ${cssSpaceUnit};
 	}
-	/* The line down the left of the child nodes is their border, which starts below the summary.
-	   When the first child node has one, extend it up to 1px below the open clamshell: the
-	   clamshell's glyph ends 0.393em above the bottom of its 1.5em box, centred in the marker.
-	   It sits where the child's border does, 2 space units less 1px from the summary's left.
-	   (Chromium doesn't match :host(:has(...)), so the first child is checked on slotchange.) */
 	/* A horizontal line links each clamshell but the root's to the line on its left, its node's
 	   border: from the border to 1px short of the glyph, through the middle of the 1.5em box,
 	   where the glyph's left edge is 45.8/1000 (closed) or 62.3/1000 (open) of its height in. */
@@ -156,7 +166,12 @@ customElements.define("x-node", class extends LitElement {
 	    height: 1px;
 	    background: ${cssTreeLineColor};
 	}
-	details.first-child-is-parent[open] > summary > .marker.open::after {
+	/* The line down the left of the child nodes is their borders, which start below the summary:
+	   extend it up to 1px below the open clamshell. The clamshell's glyph ends 0.393em above the
+	   bottom of its 1.5em box, centred in the marker. It sits where the children's borders do, 2
+	   space units less 1px from the summary's left. (CSS can't tell whether a slot has children
+	   in every browser, so they are counted on slotchange.) */
+	details.has-children[open] > summary > .marker.open::after {
 	    content: "";
 	    position: absolute;
 	    left: calc(${cssSpaceUnit} - 1px);
@@ -167,6 +182,10 @@ customElements.define("x-node", class extends LitElement {
 	}
 	details[open] > summary .closed, details:not([open]) > summary .open {
 	    display: none;
+	}
+	/* A leaf has no clamshell: its icon sits just two space units in from the line. */
+	.leaf > summary {
+	    padding-left: calc(2 * ${cssSpaceUnit});
 	}
 	.name {
 	    padding-left: ${cssSpaceUnit};
@@ -197,8 +216,8 @@ customElements.define("x-node", class extends LitElement {
 	const markers = html`<span class="marker closed">${closedClamshell}</span><span class="marker open">${openClamshell}</span>`;
 
 	return this.parent ? html`
-	    <details open class=${classMap({root: this.root, "first-child-is-parent": this.firstChildIsParent})}><summary>${markers}${summary}</summary><slot @slotchange=${this.onChildrenChange}></slot></details>
-	` : html`<summary>${summary}</summary><slot></slot>`;
+	    <details open class=${classMap({root: this.root, "has-children": this.hasChildren})}><summary>${markers}${summary}</summary><slot @slotchange=${this.onChildrenChange}></slot></details>
+	` : html`<div class="leaf"><summary>${summary}</summary><slot></slot></div>`;
     }
 });
 
