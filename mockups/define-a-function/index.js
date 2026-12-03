@@ -59,6 +59,9 @@ const cssBubblePaper = css`rgb(242 246 250)`;
 /** The shade of a selected node's row. */
 const cssSelectionShade = css`rgb(40 120 190)`;
 
+/** The background of the nodes. */
+const cssNodeBackground = css`rgb(0 67 110)`;
+
 /** The line down the left of child nodes, linking them to their parent's clamshell. */
 const cssTreeLineColor = css`rgb(255 255 255 / 0.2)`;
 
@@ -77,7 +80,8 @@ customElements.define("x-node", class extends LitElement {
 	label: {},
 	selected: {type: Boolean, reflect: true},
 	open: {type: Boolean},
-	hasChildren: {state: true}
+	hasChildren: {state: true},
+	rowHeight: {state: true}
     }
 
     constructor() {
@@ -96,6 +100,11 @@ customElements.define("x-node", class extends LitElement {
 	this.open = true;
 	/** Whether there are child nodes, whose line to link the clamshell to. @type {boolean} */
 	this.hasChildren = false;
+	/** The height of the node's row, measured, for its child nodes' rows to stick below it. @type {number} */
+	this.rowHeight = 0;
+	this.rowObserver = new ResizeObserver(([entry]) => {
+	    this.rowHeight = entry.borderBoxSize[0].blockSize;
+	});
     }
 
     /** Toggles the node: with the mouse, the clamshell is the only control that does. */
@@ -105,6 +114,9 @@ customElements.define("x-node", class extends LitElement {
 
     connectedCallback() {
 	super.connectedCallback();
+	if (this.hasUpdated) {
+	    this.observeRow();
+	}
 	this.setAttribute("role", "treeitem");
 	// Out of the tab order until the tree makes it the active item.
 	if (!this.hasAttribute("tabindex")) {
@@ -118,6 +130,23 @@ customElements.define("x-node", class extends LitElement {
 	    this.setAttribute("aria-expanded", String(this.open));
 	}
 	this.setAttribute("aria-selected", String(this.selected));
+    }
+
+    firstUpdated() {
+	this.observeRow();
+    }
+
+    disconnectedCallback() {
+	super.disconnectedCallback();
+	this.rowObserver.disconnect();
+    }
+
+    /** Measures a parent's row, once it is rendered, and again whenever it is reconnected. */
+    observeRow() {
+	const row = this.renderRoot.querySelector(".node > .summary");
+	if (row !== null) {
+	    this.rowObserver.observe(row);
+	}
     }
 
     /** @param {Event} event */
@@ -140,15 +169,37 @@ customElements.define("x-node", class extends LitElement {
 	    align-items: center;
 	    padding: ${cssSpaceUnit} ${cssSpaceUnit};
 	}
+	/* Hovered, a row is tinted: a layer over its background, which a parent's row has. */
 	.summary:hover {
-	    background-color: rgb(255 255 255 / 0.1);
+	    background-image: linear-gradient(rgb(255 255 255 / 0.1), rgb(255 255 255 / 0.1));
 	}
-	/* A selected node's row is shaded, a little lighter while hovered. */
+	/* A parent's row sticks to the top of the viewport while its node is scrolled through, below
+	   the rows of the nodes it is in, so the top of the viewport shows where in the tree it is.
+	   Each row sticks below the rows above it, whose heights only a measure can add up: a parent
+	   passes its row's bottom, where it sticks plus its measured height, down to its child nodes.
+	   Opaque, and above the rows scrolling under it; but below the rows of the nodes it is in, so
+	   that as the end of its node scrolls up, taking it along, it slides under them. Focused nodes
+	   scroll into view below them. */
+	:host {
+	    --sticky-top: var(--rows-above, 0px);
+	    --depth: calc(var(--parent-depth, 0) + 1);
+	    scroll-margin-top: var(--sticky-top);
+	}
+	.children {
+	    --parent-depth: var(--depth);
+	}
+	.node > .summary {
+	    position: sticky;
+	    top: var(--sticky-top);
+	    z-index: calc(1000 - var(--depth));
+	    background-color: ${cssNodeBackground};
+	}
+	.node.root > .summary {
+	    border-radius: 0.25rem 0.25rem 0 0;
+	}
+	/* A selected node's row is shaded. */
 	:host([selected]) .summary {
 	    background-color: ${cssSelectionShade};
-	}
-	:host([selected]) .summary:hover {
-	    background-color: color-mix(in srgb, ${cssSelectionShade}, white 10%);
 	}
 	/* Every node but the root is indented under its parent, its left border making the line down
 	   the left of its parent's child nodes. */
@@ -158,7 +209,7 @@ customElements.define("x-node", class extends LitElement {
 	}
 	.node {
 	    font-family: monospace;
-	    background-color: rgb(0 67 110);
+	    background-color: ${cssNodeBackground};
 	}
 	.node.root {
 	    border-radius: 0.25rem;
@@ -303,7 +354,7 @@ customElements.define("x-node", class extends LitElement {
 		    </span>
 		    ${summary}
 		</div>
-		<div class="children" role="group" ?inert=${!this.open}><slot @slotchange=${this.onChildrenChange}></slot></div>
+		<div class="children" role="group" ?inert=${!this.open} style="--rows-above: calc(var(--sticky-top) + ${this.rowHeight}px)"><slot @slotchange=${this.onChildrenChange}></slot></div>
 	    </div>
 	` : html`<div class="leaf"><div class="summary">${summary}</div><slot></slot></div>`;
     }

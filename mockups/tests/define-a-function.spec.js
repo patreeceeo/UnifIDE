@@ -132,6 +132,67 @@ test("toggles a node with its clamshell only", async ({ page }) => {
   await expect(flowControl).toHaveAttribute("aria-expanded", "true");
 });
 
+test.describe("parent nodes' rows stick to the top of the viewport", () => {
+  test.use({ viewport: { width: 760, height: 400 } });
+
+  /**
+   * The rows on the viewport's top edge and below it, from the top: the labels of the nodes each
+   * point down the middle of the tree lands in, one row after the other.
+   * @param {import("@playwright/test").Page} page
+   * @param {number} count
+   */
+  const rowsAtTop = (page, count) => page.evaluate((count) => {
+    const x = /** @type {Element} */ (document.querySelector("x-example")).getBoundingClientRect().left + 300;
+    const labels = [];
+    let y = 1;
+    while (labels.length < count) {
+      const node = document.elementFromPoint(x, y)?.closest("x-node");
+      if (!node) {
+        break;
+      }
+      labels.push(node.getAttribute("aria-label"));
+      y = /** @type {Element} */ (node.shadowRoot?.querySelector(".summary")).getBoundingClientRect().bottom + 1;
+    }
+    return labels;
+  }, count);
+
+  /**
+   * Scrolls the page so the node's row is just below the rows stuck above it, as far as the
+   * node's scroll margin.
+   * @param {import("@playwright/test").Locator} node
+   */
+  const scrollToTop = (node) => node.evaluate((element) =>
+    window.scrollBy(0, element.getBoundingClientRect().top - parseFloat(getComputedStyle(element).scrollMarginTop)));
+
+  test("shows the nodes the rows at the top are in", async ({ page }) => {
+    await scrollToTop(page.getByRole("treeitem", { name: "imported value: define Map as Function" }));
+    expect(await rowsAtTop(page, 3)).toEqual(["Module", "imports", "imported module: flow control"]);
+    // Further down, the next module's row takes the place of the last.
+    await scrollToTop(page.getByRole("treeitem", { name: "imported value: for each Map react with Function" }));
+    expect(await rowsAtTop(page, 3)).toEqual(["Module", "imports", "imported module: streams"]);
+    // And deeper in the tree, more rows stick, given room below to scroll that far.
+    await page.addStyleTag({ content: "body { padding-bottom: 100vh; }" });
+    await scrollToTop(page.getByRole("treeitem", { name: /^function call: if/ }));
+    expect(await rowsAtTop(page, 3)).toEqual(["Module", "Function", "Function"]);
+  });
+
+  test("a node focused from the keyboard scrolls into view below them", async ({ page }) => {
+    const value = page.getByRole("treeitem", { name: "imported value: if Boolean then Function" });
+    await page.getByRole("treeitem", { name: "imported value: define Map as Function" }).focus();
+    // Hide the value behind the Imports row, stuck below the Module row: in the viewport, so the
+    // browser would take it to be in view, but covered.
+    const moduleRow = await page.getByRole("treeitem", { name: "Module", exact: true }).locator(".summary").first().evaluate((row) => row.getBoundingClientRect().height);
+    await value.evaluate((element, top) => window.scrollBy(0, element.getBoundingClientRect().top - top), moduleRow);
+    // Down focuses it, and scrolls it out from under the stuck rows.
+    await page.keyboard.press("ArrowDown");
+    await expect(value).toBeFocused();
+    expect(await value.evaluate((element) => {
+      const row = /** @type {Element} */ (element.shadowRoot?.querySelector(".summary")).getBoundingClientRect();
+      return document.elementFromPoint(row.left + 200, row.top + row.height / 2)?.closest("x-node") === element;
+    })).toBe(true);
+  });
+});
+
 test.describe("the tree, for keyboard and assistive technology users", () => {
   test("is a tree of named, selectable items", async ({ page }) => {
     const tree = page.getByRole("tree");
