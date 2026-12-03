@@ -25,22 +25,49 @@ test("offers to add only what a scope doesn't have yet", async ({ page }) => {
   await expect(actions.nth(0)).toHaveAttribute("disabled");
   await expect(actions.nth(1)).not.toHaveAttribute("disabled");
   await expect(actions.nth(2)).not.toHaveAttribute("disabled");
-  // Comments are added to calls, not to functions.
-  await expect(page.locator('x-node[parent] > x-context-menu x-icon[type="comment"]')).toHaveCount(0);
+  // Comments, only for a call selected.
+  await expect(page.getByRole("button", { name: "Add comment" })).toHaveCount(0);
 });
 
-test("offers to add a comment to every call that doesn't have one", async ({ page }) => {
-  const calls = page.locator('x-node:has(> x-icon[slot="icon"][type="functionCall"])');
-  // define, for each, invariant, if and yield.
-  await expect(calls).toHaveCount(5);
-  for (const call of await calls.all()) {
-    const addComment = call.getByRole("button", { name: "Add comment" });
-    const hasComment = await call.locator(":scope > x-comment").count() > 0;
-    // Either the call's comment, or a button to add one: never both.
-    await expect(addComment).toHaveCount(hasComment ? 0 : 1);
-  }
-  const invariant = calls.filter({ has: page.locator(":scope > [slot=label]", { hasText: "invariant:" }) });
-  await expect(invariant.locator(":scope > x-comment")).toHaveCount(1);
+test("offers to add a comment, on its function, to one call selected that doesn't have one", async ({ page }) => {
+  /** @param {string} text */
+  const call = (text) => page.getByRole("treeitem", { name: new RegExp(`^function call: ${text}`) });
+  /** @param {import("@playwright/test").Locator} node */
+  const addComment = (node) => node.locator(":scope > x-context-menu").getByRole("button", { name: "Add comment" });
+  const addComments = page.getByRole("button", { name: "Add comment" });
+  // Calls have no Add comment buttons of their own.
+  await expect(addComments).toHaveCount(0);
+  // The function holding the call selected offers one, and no other node.
+  const ifCall = call("if");
+  await ifCall.locator(':scope > x-icon[slot="icon"]').click();
+  const fn = page.locator("x-node", { has: page.locator(":scope > x-node", { has: page.locator(":scope > [slot=label]", { hasText: /^\s*if/ }) }) }).last();
+  await expect(addComment(fn)).toHaveCount(1);
+  await expect(addComments).toHaveCount(1);
+  // Not for a call with a comment already: it has its own.
+  await call("invariant:").locator(':scope > x-icon[slot="icon"]').click();
+  await expect(addComments).toHaveCount(0);
+  // Not for two calls.
+  await call("define").locator(':scope > x-icon[slot="icon"]').click();
+  await expect(addComment(page.getByRole("treeitem", { name: "Module", exact: true }))).toHaveCount(1);
+  await call("yield").locator(':scope > x-icon[slot="icon"]').click({ modifiers: ["ControlOrMeta"] });
+  await expect(addComments).toHaveCount(0);
+  // Not for a node that isn't a call.
+  await page.getByRole("treeitem", { name: "imports", exact: true }).locator(':scope > x-icon[slot="icon"]').click();
+  await expect(addComments).toHaveCount(0);
+});
+
+test("a call's function's Add comment joins the tab order when it appears in the active item's row", async ({ page }) => {
+  const module = page.getByRole("treeitem", { name: "Module", exact: true });
+  await page.getByRole("treeitem", { name: /^function call: define/ }).locator(':scope > x-icon[slot="icon"]').click();
+  // With the function, then without it: the button appears in the active item's row.
+  await module.locator(':scope > x-icon[slot="icon"]').click({ modifiers: ["ControlOrMeta"] });
+  await page.keyboard.press("Space");
+  await expect(module).toBeFocused();
+  // Add intermediates, Add function call, then Add comment: Add imports is disabled.
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(module.locator(":scope > x-context-menu").getByRole("button", { name: "Add comment" })).toBeFocused();
 });
 
 test("puts a function's calls directly in its node, with no node for its body", async ({ page }) => {
@@ -367,7 +394,7 @@ test.describe("selecting nodes", () => {
   test("buttons in a call's row don't change the selection", async ({ page }) => {
     await clickCall(page, "define");
     await call(page, "invariant:").getByRole("button", { name: "comment" }).click();
-    await call(page, "if").getByRole("button", { name: "Add comment" }).click();
+    await page.getByRole("button", { name: "Add comment" }).click();
     await expect(selected(page)).toHaveCount(1);
     await expect(call(page, "define")).toHaveAttribute("selected");
   });

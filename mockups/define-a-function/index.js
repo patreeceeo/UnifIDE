@@ -869,7 +869,8 @@ function viewValue(value) {
 /**
  * A function literal's node holds its imports and intermediates, if it has any, then its body's
  * calls and comments directly: every function has exactly one body, so a node for it would only
- * add a level of nesting.
+ * add a level of nesting. It offers to add a comment while one call in its body, without a comment
+ * yet, is selected, alone.
  * @param {FunctionLiteral} fn
  * @param {boolean} isModule
  * @param {string} id the node's id, from which its children's are made
@@ -879,6 +880,8 @@ function viewValue(value) {
 function viewFunctionLiteral(fn, isModule, id, selection) {
     const hasImports = fn.imports.length > 0;
     const hasIntermediates = fn.intermediates.length > 0;
+    const canComment = selection.ids.length === 1 && bodyRows(fn.body).some((row) =>
+	row.kind === "call" && row.comment.kind === "none" && childId(id, row.index) === selection.ids[0]);
     return html`
 	<x-node data-id=${id} ?selected=${isSelected(selection, id)} parent ?root=${isModule} label=${isModule ? "Module" : "Function"}>
 	    <x-icon type="functionLiteral" slot="icon"></x-icon>
@@ -886,7 +889,8 @@ function viewFunctionLiteral(fn, isModule, id, selection) {
 	    ${viewMenu([
 		{type: "imports", disabled: hasImports},
 		{type: "intermediates", disabled: hasIntermediates},
-		{type: "functionCall", disabled: false}
+		{type: "functionCall", disabled: false},
+		...(canComment ? [{type: "comment", disabled: false}] : [])
 	    ])}
 	    ${hasImports ? viewImports(fn.imports, childId(id, "imports"), selection) : nothing}
 	    ${hasIntermediates ? viewIntermediates(fn.intermediates, childId(id, "intermediates"), selection) : nothing}
@@ -1042,7 +1046,8 @@ function isFunctionLiteral(part) {
 /**
  * A call in a body: a leaf, followed by the nodes of the function literals it takes. They follow
  * it at the same level rather than nesting in it, so a call taking a function adds no indentation.
- * A comment on the call is behind a button at its top right; without one, a call offers to add one.
+ * A comment on the call is behind a button at its top right. (Its function literal's node offers to
+ * add one.)
  * @param {FunctionCall} call
  * @param {CommentOnCall} comment
  * @param {string} id
@@ -1055,9 +1060,7 @@ function viewCall(call, comment, id, selection) {
 	    <x-node data-id=${id} ?selected=${isSelected(selection, id)} label=${nodeLabel("functionCall", textOfParts(call.parts))}>
 		<x-icon type="functionCall" slot="icon"></x-icon>
 		<span slot="label">${viewParts(call.parts)}</span>
-		${comment.kind === "some"
-		    ? html`<x-comment slot="comment">${comment.comment.text}</x-comment>`
-		    : viewMenu([{type: "comment", disabled: false}])}
+		${comment.kind === "some" ? html`<x-comment slot="comment">${comment.comment.text}</x-comment>` : nothing}
 	    </x-node>
 	`,
 	...call.parts.filter(isFunctionLiteral).map((fn, j) => viewFunctionLiteral(fn, false, childId(id, j), selection))
@@ -1189,6 +1192,13 @@ customElements.define("x-example", class extends LitElement {
 	const first = this.shownNodes()[0];
 	if (first !== undefined) {
 	    this.activate(first, false);
+	}
+    }
+
+    // A button rendered in the active row since, such as Add comment, joins the tab order too.
+    updated() {
+	if (this.active.kind === "some") {
+	    setTabbable(this.active.node, true);
 	}
     }
 
