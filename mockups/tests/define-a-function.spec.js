@@ -70,6 +70,26 @@ test("a call's function's Add comment joins the tab order when it appears in the
   await expect(module.locator(":scope > x-context-menu").getByRole("button", { name: "Add comment" })).toBeFocused();
 });
 
+test("offers to delete the nodes selected, on the module's node, wherever they are", async ({ page }) => {
+  const module = page.getByRole("treeitem", { name: "Module", exact: true });
+  const deletes = page.getByRole("button", { name: /^Delete/ });
+  await expect(deletes).toHaveCount(0);
+  // Deep in the tree: the button is on the module's node, red, and counts them.
+  await page.getByRole("treeitem", { name: /^function call: yield/ }).locator(':scope > x-icon[slot="icon"]').click();
+  const remove = module.locator(":scope > x-context-menu").getByRole("button", { name: "Delete 1 selected node", exact: true });
+  await expect(remove).toBeVisible();
+  await expect(module.locator(":scope > x-context-menu > x-context-menu-action[danger]")).toHaveText("Delete 1");
+  const [red, green, blue] = (await remove.evaluate((button) => getComputedStyle(button).backgroundImage)).match(/\d+/g)?.map(Number) ?? [];
+  expect(red).toBeGreaterThan(green + 100);
+  expect(red).toBeGreaterThan(blue + 100);
+  await page.getByRole("treeitem", { name: "imported value: Key", exact: true }).locator(':scope > x-icon[slot="icon"]').click({ modifiers: ["ControlOrMeta"] });
+  await expect(module.getByRole("button", { name: "Delete 2 selected nodes" })).toBeVisible();
+  await expect(deletes).toHaveCount(1);
+  // Gone with the selection.
+  await page.keyboard.press("Escape");
+  await expect(deletes).toHaveCount(0);
+});
+
 test("puts a function's calls directly in its node, with no node for its body", async ({ page }) => {
   const topScope = page.locator("x-example > x-node");
   // The top scope's children: its imports, then the call to define.

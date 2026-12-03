@@ -5,7 +5,7 @@ import {invariant, isString, safeGet} from "./utils.js";
 import {childId, emptySelection, rootId, select} from "./selection.js";
 import {
     closedClamshell, containerShip, cube, flag, island, openClamshell, shippingContainer,
-    speechBubble, telephoneReceiver, treasureChest, treasureMap
+    speechBubble, telephoneReceiver, trashCan, treasureChest, treasureMap
 } from "./icons.js";
 import {
     body, comment, functionCall, functionLiteral, importedModule, mapLiteral,
@@ -360,7 +360,7 @@ customElements.define("x-node", class extends LitElement {
     }
 });
 
-/** Each kind of node or part: its icon, and the name it is announced by. */
+/** Each kind of node or part, and of action on them: its icon, and the name it is announced by. */
 const nodeKinds = Object.freeze({
     functionLiteral: {icon: island, label: "function literal"},
     imports: {icon: containerShip, label: "imports"},
@@ -373,6 +373,7 @@ const nodeKinds = Object.freeze({
     comment: {icon: speechBubble, label: "comment"},
     mapLiteral: {icon: treasureMap, label: "map literal"},
     slotName: {icon: flag, label: "slot name"},
+    delete: {icon: trashCan, label: "delete"},
 });
 
 customElements.define("x-icon", class extends LitElement {
@@ -405,10 +406,13 @@ customElements.define("x-context-menu", class extends LitElement {
 });
 
 // A button in a node's row. Only the active tree item's row buttons are in the tab order, so Tab
-// moves from the tree item to its buttons and then out of the tree; see x-example.
+// moves from the tree item to its buttons and then out of the tree; see x-example. A dangerous
+// one, such as Delete, is red. Its label, if it has one, names it in place of its content.
 customElements.define("x-context-menu-action", class extends LitElement {
     static properties = {
 	disabled: { type: Boolean, reflect: true },
+	danger: { type: Boolean, reflect: true },
+	label: {},
 	tabbable: { type: Boolean }
     }
 
@@ -430,16 +434,24 @@ customElements.define("x-context-menu-action", class extends LitElement {
 	    cursor: not-allowed;
 	    ${cssBackgroundGradient(1, true)};
 	}
+	/* As tall as the buttons beside it, though it has no icon to make it so. */
+	:host([danger]) button {
+	    background: linear-gradient(rgb(205 45 50), rgb(150 20 30));
+	}
     `
     constructor() {
 	super();
 	/** @type {boolean} */
 	this.disabled = false;
+	/** @type {boolean} */
+	this.danger = false;
+	/** @type {string} */
+	this.label = "";
 	/** Whether the button is in the tab order. @type {boolean} */
 	this.tabbable = false;
     }
     render() {
-	return html`<button ?disabled=${this.disabled} tabindex=${this.tabbable ? 0 : -1}><slot></slot></button>`;
+	return html`<button ?disabled=${this.disabled} tabindex=${this.tabbable ? 0 : -1} aria-label=${this.label || nothing}><slot></slot></button>`;
     }
 });
 
@@ -801,13 +813,28 @@ function nodeLabel(kind, text) {
 }
 
 /**
+ * A node's buttons: one to add each kind of thing it can hold, then any others.
  * @param {{type: string, disabled: boolean}[]} actions
+ * @param {TemplateResult | typeof nothing} [more]
  * @returns {TemplateResult}
  */
-function viewMenu(actions) {
+function viewMenu(actions, more = nothing) {
     return html`<x-context-menu slot="menu">${actions.map(({type, disabled}) => html`
 	<x-context-menu-action ?disabled=${disabled}>Add <x-icon type=${type}></x-icon></x-context-menu-action>
-    `)}</x-context-menu>`;
+    `)}${more}</x-context-menu>`;
+}
+
+/**
+ * The button to delete the nodes selected, wherever they are in the tree: on the module's node,
+ * whose row sticks to the top of the viewport, while any are selected.
+ * @param {Selection} selection
+ * @returns {TemplateResult | typeof nothing}
+ */
+function viewDelete(selection) {
+    const count = selection.ids.length;
+    return count === 0 ? nothing : html`
+	<x-context-menu-action danger label=${`Delete ${count} selected node${count > 1 ? "s" : ""}`}><x-icon type="delete"></x-icon> ${count}</x-context-menu-action>
+    `;
 }
 
 /**
@@ -870,7 +897,7 @@ function viewValue(value) {
  * A function literal's node holds its imports and intermediates, if it has any, then its body's
  * calls and comments directly: every function has exactly one body, so a node for it would only
  * add a level of nesting. It offers to add a comment while one call in its body, without a comment
- * yet, is selected, alone.
+ * yet, is selected, alone. The module's node also offers to delete the nodes selected.
  * @param {FunctionLiteral} fn
  * @param {boolean} isModule
  * @param {string} id the node's id, from which its children's are made
@@ -891,7 +918,7 @@ function viewFunctionLiteral(fn, isModule, id, selection) {
 		{type: "intermediates", disabled: hasIntermediates},
 		{type: "functionCall", disabled: false},
 		...(canComment ? [{type: "comment", disabled: false}] : [])
-	    ])}
+	    ], isModule ? viewDelete(selection) : nothing)}
 	    ${hasImports ? viewImports(fn.imports, childId(id, "imports"), selection) : nothing}
 	    ${hasIntermediates ? viewIntermediates(fn.intermediates, childId(id, "intermediates"), selection) : nothing}
 	    ${viewBody(fn.body, id, selection)}
