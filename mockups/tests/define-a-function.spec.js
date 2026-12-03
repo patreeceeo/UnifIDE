@@ -112,29 +112,202 @@ test("shows a call's comment in a speech bubble until a click elsewhere", async 
 });
 
 test("toggles a node with its clamshell only", async ({ page }) => {
-  const imports = page.locator('x-node:has(> x-icon[slot="icon"][type="imports"])');
-  const flowControl = imports.locator('x-node[name="flow control"]');
-  const value = flowControl.locator("x-node").first();
+  const imports = page.getByRole("treeitem", { name: "imports", exact: true });
+  const flowControl = page.getByRole("treeitem", { name: "imported module: flow control" });
+  const value = page.getByRole("treeitem", { name: "imported value: yield Any" });
   await expect(value).toBeVisible();
 
-  // Clicking the summary anywhere but the clamshell leaves the node open.
+  // Clicking the row anywhere but the clamshell leaves the node expanded.
   await imports.locator(':scope > x-icon[slot="icon"]').click();
   await expect(value).toBeVisible();
-  await expect(imports.getByRole("button", { name: "collapse" }).first()).toHaveAttribute("aria-expanded", "true");
+  await expect(imports).toHaveAttribute("aria-expanded", "true");
 
   // The clamshell collapses it, and expands it again.
-  await flowControl.getByRole("button", { name: "collapse" }).first().click();
+  const clamshell = flowControl.locator(".marker").first();
+  await clamshell.click();
   await expect(value).toBeHidden();
-  const expand = flowControl.getByRole("button", { name: "expand" }).first();
-  await expect(expand).toHaveAttribute("aria-expanded", "false");
-  await expand.click();
+  await expect(flowControl).toHaveAttribute("aria-expanded", "false");
+  await clamshell.click();
   await expect(value).toBeVisible();
+  await expect(flowControl).toHaveAttribute("aria-expanded", "true");
+});
 
-  // The clamshell works from the keyboard too.
-  const collapse = flowControl.getByRole("button", { name: "collapse" }).first();
-  await collapse.focus();
-  await page.keyboard.press("Enter");
-  await expect(value).toBeHidden();
-  await page.keyboard.press("Space");
-  await expect(value).toBeVisible();
+test.describe("the tree, for keyboard and assistive technology users", () => {
+  test("is a tree of named, selectable items", async ({ page }) => {
+    const tree = page.getByRole("tree");
+    await expect(tree).toHaveAttribute("aria-multiselectable", "true");
+    await expect(tree.getByRole("treeitem", { name: "Module", exact: true })).toHaveAttribute("aria-expanded", "true");
+    const invariant = tree.getByRole("treeitem", { name: "function call: invariant: player is alive because “Dead players cannot jump”" });
+    await expect(invariant).toHaveAttribute("aria-selected", "false");
+    // A tree item's name is its own, not its children's too.
+    await expect(tree.getByRole("treeitem", { name: "Function", exact: true })).toHaveCount(3);
+    // Every item can be selected.
+    await expect(tree.getByRole("treeitem", { name: "imports", exact: true })).toHaveAttribute("aria-selected", "false");
+    await expect(tree.locator("[role=treeitem]:not([aria-selected])")).toHaveCount(0);
+  });
+
+  test("Tab reaches one tree item and its row's buttons, then leaves the tree", async ({ page }) => {
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("treeitem", { name: "Module", exact: true })).toBeFocused();
+    // The module's row: Add imports is disabled, then Add intermediates and Add call.
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Add intermediates" }).first()).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Add function call" }).first()).toBeFocused();
+    await page.keyboard.press("Tab");
+    expect(await page.evaluate(() => document.activeElement?.closest("x-example") ?? "outside")).toBe("outside");
+  });
+
+  test("arrow keys move between the items shown, expanding and collapsing them", async ({ page }) => {
+    const item = (/** @type {string} */ name) => page.getByRole("treeitem", { name, exact: true });
+    await item("Module").focus();
+    await page.keyboard.press("ArrowDown");
+    await expect(item("imports")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(item("imported module: flow control")).toBeFocused();
+    // Left collapses an expanded item; Down then skips its children.
+    await page.keyboard.press("ArrowLeft");
+    await expect(item("imported module: flow control")).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("ArrowDown");
+    await expect(item("imported module: streams")).toBeFocused();
+    // Left on an item that can't collapse goes to its parent; Up goes back.
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowRight");
+    await expect(item("imported module: flow control")).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("ArrowRight");
+    await expect(item("imported value: yield Any")).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(item("imported module: flow control")).toBeFocused();
+    // Home and End.
+    await page.keyboard.press("End");
+    await expect(page.getByRole("treeitem", { name: /^function call: yield/ })).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(item("Module")).toBeFocused();
+    // The focused item stays the one in the tab order.
+    await expect(item("Module")).toHaveAttribute("tabindex", "0");
+  });
+
+  test("Space, Shift and Ctrl+A select items; Escape clears them", async ({ page }) => {
+    const call = (/** @type {string} */ text) => page.getByRole("treeitem", { name: new RegExp(`^function call: ${text}`) });
+    const selected = page.locator('[role=treeitem][aria-selected="true"]');
+    await call("for each").focus();
+    await page.keyboard.press("Space");
+    await expect(call("for each")).toHaveAttribute("aria-selected", "true");
+    // Shift+Down moves and extends the range: Function, then its intermediates and intermediate
+    // name, then invariant.
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Shift+ArrowDown");
+    await page.keyboard.press("Shift+ArrowDown");
+    await expect(call("invariant:")).toBeFocused();
+    await expect(selected).toHaveCount(5);
+    await expect(page.getByRole("treeitem", { name: "intermediates", exact: true })).toHaveAttribute("aria-selected", "true");
+    // Space removes the focused item.
+    await page.keyboard.press("Space");
+    await expect(selected).toHaveCount(4);
+    // Ctrl+A selects every item, collapsed ones' too.
+    await page.keyboard.press("Home");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(selected).toHaveCount(await page.locator("[role=treeitem]").count());
+    await page.keyboard.press("Escape");
+    await expect(selected).toHaveCount(0);
+  });
+
+  test("collapsing the item that holds the focused one moves focus to it", async ({ page }) => {
+    const flowControl = page.getByRole("treeitem", { name: "imported module: flow control" });
+    await page.getByRole("treeitem", { name: "imported value: yield Any" }).click();
+    await flowControl.locator(".marker").first().click();
+    await expect(flowControl).toBeFocused();
+    await expect(flowControl).toHaveAttribute("tabindex", "0");
+  });
+});
+
+test.describe("selecting nodes", () => {
+  /**
+   * The call node whose label starts with `text`.
+   * @param {import("@playwright/test").Page} page
+   * @param {string} text
+   */
+  const call = (page, text) => page.locator('x-node[aria-label^="function call"]', {
+    has: page.locator(":scope > [slot=label]", { hasText: new RegExp(`^\\s*${text}`) }),
+  });
+  /** @param {import("@playwright/test").Page} page */
+  const selected = (page) => page.locator("x-node[selected]");
+  /**
+   * Clicks a call's row, away from its buttons.
+   * @param {import("@playwright/test").Page} page
+   * @param {string} text
+   * @param {("Shift" | "ControlOrMeta")[]} [modifiers]
+   */
+  const clickCall = (page, text, modifiers = []) =>
+    call(page, text).locator(':scope > x-icon[slot="icon"]').click({ modifiers });
+
+  test("a click selects one call, shading its row", async ({ page }) => {
+    await expect(selected(page)).toHaveCount(0);
+    const row = call(page, "yield").locator(".summary");
+    const unselected = await row.evaluate((element) => getComputedStyle(element).backgroundColor);
+    await clickCall(page, "yield");
+    await expect(selected(page)).toHaveCount(1);
+    await expect(call(page, "yield")).toHaveAttribute("selected");
+    await page.mouse.move(0, 0);
+    expect(await row.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe(unselected);
+    // Another click selects that call instead.
+    await clickCall(page, "if");
+    await expect(selected(page)).toHaveCount(1);
+    await expect(call(page, "if")).toHaveAttribute("selected");
+  });
+
+  test("Ctrl- or Cmd-click adds and removes calls", async ({ page }) => {
+    await clickCall(page, "define");
+    await clickCall(page, "invariant:", ["ControlOrMeta"]);
+    await clickCall(page, "yield", ["ControlOrMeta"]);
+    await expect(selected(page)).toHaveCount(3);
+    await clickCall(page, "invariant:", ["ControlOrMeta"]);
+    await expect(selected(page)).toHaveCount(2);
+    await expect(call(page, "invariant:")).not.toHaveAttribute("selected");
+  });
+
+  test("Shift-click selects every node from the last one clicked", async ({ page }) => {
+    await clickCall(page, "for each");
+    await clickCall(page, "if", ["Shift"]);
+    // for each, Function, intermediates, player, invariant, if: in document order, across nested
+    // functions.
+    await expect(selected(page)).toHaveCount(6);
+    await expect(call(page, "invariant:")).toHaveAttribute("selected");
+    await expect(page.locator('x-node[name="player"]')).toHaveAttribute("selected");
+    // Shift-clicking again ranges from the same node: define, the Function it takes, for each.
+    await clickCall(page, "define", ["Shift"]);
+    await expect(selected(page)).toHaveCount(3);
+    await expect(call(page, "define")).toHaveAttribute("selected");
+    await expect(call(page, "for each")).toHaveAttribute("selected");
+  });
+
+  test("any node can be selected, the clamshell aside", async ({ page }) => {
+    const flowControl = page.locator('x-node[name="flow control"]');
+    await clickCall(page, "define");
+    await flowControl.locator(':scope > x-icon[slot="icon"]').click();
+    await expect(selected(page)).toHaveCount(1);
+    await expect(flowControl).toHaveAttribute("selected");
+    await flowControl.locator(".marker").first().click();
+    await expect(selected(page)).toHaveCount(1);
+    await expect(flowControl).toHaveAttribute("selected");
+    await page.getByRole("treeitem", { name: "Module", exact: true }).locator(':scope > x-icon[slot="icon"]').click({ modifiers: ["ControlOrMeta"] });
+    await expect(selected(page)).toHaveCount(2);
+  });
+
+  test("Escape clears the selection", async ({ page }) => {
+    await clickCall(page, "define");
+    await clickCall(page, "yield", ["ControlOrMeta"]);
+    await page.keyboard.press("Escape");
+    await expect(selected(page)).toHaveCount(0);
+  });
+
+  test("buttons in a call's row don't change the selection", async ({ page }) => {
+    await clickCall(page, "define");
+    await call(page, "invariant:").getByRole("button", { name: "comment" }).click();
+    await call(page, "if").getByRole("button", { name: "Add comment" }).click();
+    await expect(selected(page)).toHaveCount(1);
+    await expect(call(page, "define")).toHaveAttribute("selected");
+  });
 });

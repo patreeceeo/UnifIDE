@@ -1,7 +1,8 @@
 import {LitElement, css, html, nothing} from "lit";
 import {classMap} from "lit/directives/class-map.js";
 import {arrow, autoUpdate, computePosition, flip, offset, shift} from "@floating-ui/dom";
-import {isString, safeGet} from "./utils.js";
+import {invariant, isString, safeGet} from "./utils.js";
+import {childId, emptySelection, rootId, select} from "./selection.js";
 import {
     closedClamshell, containerShip, cube, flag, island, openClamshell, shippingContainer,
     speechBubble, telephoneReceiver, treasureChest, treasureMap
@@ -16,6 +17,7 @@ import {
  *     NamedSlot, Slot, TaggedUnion, Value
  * } from "./ast.js"
  * @import {TemplateResult, CSSResult} from "lit"
+ * @import {Selection, SelectMode} from "./selection.js"
  */
 
 const cssSpaceUnit = css`0.5em`;
@@ -54,18 +56,27 @@ const cssGlyph = css`
 const cssBubbleInk = css`rgb(0 25 50)`;
 const cssBubblePaper = css`rgb(242 246 250)`;
 
+/** The shade of a selected node's row. */
+const cssSelectionShade = css`rgb(40 120 190)`;
+
 /** The line down the left of child nodes, linking them to their parent's clamshell. */
 const cssTreeLineColor = css`rgb(255 255 255 / 0.2)`;
 
-// A node of the tree: a row, with a clamshell button for a node with children that expands and
-// collapses them. Not <details> and <summary>: the row holds buttons of its own, which a <summary>
-// can't reliably offer to keyboard and assistive technology users.
+// A node of the tree: a row, with a clamshell for a node with children that expands and collapses
+// them. Not <details> and <summary>: the row holds buttons of its own, which a <summary> can't
+// reliably offer to keyboard and assistive technology users.
+//
+// It is a tree item (see x-example, the tree): named by its label, expanded or collapsed if it
+// has children, and selected or not. The keyboard expands and collapses it
+// (Right and Left), so the clamshell is for the mouse only, hidden from assistive technology.
 customElements.define("x-node", class extends LitElement {
     static properties = {
 	name: {},
 	root: {type: Boolean},
 	parent: {type: Boolean, reflect: true},
-	open: {state: true},
+	label: {},
+	selected: {type: Boolean, reflect: true},
+	open: {type: Boolean},
 	hasChildren: {state: true}
     }
 
@@ -77,15 +88,36 @@ customElements.define("x-node", class extends LitElement {
 	this.root = false;
 	/** @type {boolean} */
 	this.parent = false;
+	/** The name the tree item is announced by. @type {string} */
+	this.label = "";
+	/** Whether the node is selected, shown by shading its row. @type {boolean} */
+	this.selected = false;
 	/** Whether the child nodes are expanded. @type {boolean} */
 	this.open = true;
 	/** Whether there are child nodes, whose line to link the clamshell to. @type {boolean} */
 	this.hasChildren = false;
     }
 
-    /** Toggles the node: the clamshell is the only control that does. */
+    /** Toggles the node: with the mouse, the clamshell is the only control that does. */
     onToggleClick() {
 	this.open = !this.open;
+    }
+
+    connectedCallback() {
+	super.connectedCallback();
+	this.setAttribute("role", "treeitem");
+	// Out of the tab order until the tree makes it the active item.
+	if (!this.hasAttribute("tabindex")) {
+	    this.tabIndex = -1;
+	}
+    }
+
+    updated() {
+	this.setAttribute("aria-label", this.label);
+	if (this.parent) {
+	    this.setAttribute("aria-expanded", String(this.open));
+	}
+	this.setAttribute("aria-selected", String(this.selected));
     }
 
     /** @param {Event} event */
@@ -95,6 +127,14 @@ customElements.define("x-node", class extends LitElement {
     }
 
     static styles = [cssGlyph, css`
+	/* Focused, the tree item rings its row rather than itself. */
+	:host {
+	    outline: none;
+	}
+	:host(:focus-visible) > .node > .summary, :host(:focus-visible) > .leaf > .summary {
+	    outline: 2px solid white;
+	    outline-offset: -2px;
+	}
 	.summary {
 	    display: flex;
 	    align-items: center;
@@ -102,6 +142,13 @@ customElements.define("x-node", class extends LitElement {
 	}
 	.summary:hover {
 	    background-color: rgb(255 255 255 / 0.1);
+	}
+	/* A selected node's row is shaded, a little lighter while hovered. */
+	:host([selected]) .summary {
+	    background-color: ${cssSelectionShade};
+	}
+	:host([selected]) .summary:hover {
+	    background-color: color-mix(in srgb, ${cssSelectionShade}, white 10%);
 	}
 	/* Every node but the root is indented under its parent, its left border making the line down
 	   the left of its parent's child nodes. */
@@ -157,8 +204,8 @@ customElements.define("x-node", class extends LitElement {
 		transition: none;
 	    }
 	}
-	/* The clamshell: a button showing a closed clamshell while collapsed, an open one while
-	   expanded. Only it toggles the node. */
+	/* The clamshell: a closed one while collapsed, an open one while expanded. With the mouse,
+	   only it toggles the node. */
 	.marker {
 	    display: flex;
 	    align-self: stretch;
@@ -171,10 +218,6 @@ customElements.define("x-node", class extends LitElement {
 	    color: inherit;
 	    font: inherit;
 	    cursor: pointer;
-	}
-	.marker:focus-visible {
-	    outline: 2px solid currentColor;
-	    outline-offset: 2px;
 	}
 	.glyph {
 	    display: flex;
@@ -255,16 +298,30 @@ customElements.define("x-node", class extends LitElement {
 	return this.parent ? html`
 	    <div class=${classMap({node: true, root: this.root, open: this.open, "has-children": this.hasChildren})}>
 		<div class="summary">
-		    <button type="button" class="marker" aria-expanded=${this.open ? "true" : "false"} aria-controls="children"
-			aria-label=${this.open ? "collapse" : "expand"} @click=${this.onToggleClick}>
+		    <span class="marker" aria-hidden="true" data-own-click @click=${this.onToggleClick}>
 			<span class="glyph closed">${closedClamshell}</span><span class="glyph open">${openClamshell}</span>
-		    </button>
+		    </span>
 		    ${summary}
 		</div>
-		<div class="children" id="children" ?inert=${!this.open}><slot @slotchange=${this.onChildrenChange}></slot></div>
+		<div class="children" role="group" ?inert=${!this.open}><slot @slotchange=${this.onChildrenChange}></slot></div>
 	    </div>
 	` : html`<div class="leaf"><div class="summary">${summary}</div><slot></slot></div>`;
     }
+});
+
+/** Each kind of node or part: its icon, and the name it is announced by. */
+const nodeKinds = Object.freeze({
+    functionLiteral: {icon: island, label: "function literal"},
+    imports: {icon: containerShip, label: "imports"},
+    importedModule: {icon: shippingContainer, label: "imported module"},
+    importedValue: {icon: cube, label: "imported value"},
+    intermediates: {icon: treasureMap, label: "intermediates"},
+    intermediateId: {icon: flag, label: "intermediate name"},
+    intermediateValue: {icon: treasureChest, label: "intermediate value"},
+    functionCall: {icon: telephoneReceiver, label: "function call"},
+    comment: {icon: speechBubble, label: "comment"},
+    mapLiteral: {icon: treasureMap, label: "map literal"},
+    slotName: {icon: flag, label: "slot name"},
 });
 
 customElements.define("x-icon", class extends LitElement {
@@ -277,22 +334,8 @@ customElements.define("x-icon", class extends LitElement {
 	/** @type {string} */
 	this.type = "";
     }
-    /** Each node type's icon, and the accessible name it is announced by. */
-    iconsForType = {
-	functionLiteral: {icon: island, label: "function literal"},
-	imports: {icon: containerShip, label: "imports"},
-	importedModule: {icon: shippingContainer, label: "imported module"},
-	importedValue: {icon: cube, label: "imported value"},
-	intermediates: {icon: treasureMap, label: "intermediates"},
-	intermediateId: {icon: flag, label: "intermediate name"},
-	intermediateValue: {icon: treasureChest, label: "intermediate value"},
-	functionCall: {icon: telephoneReceiver, label: "function call"},
-	comment: {icon: speechBubble, label: "comment"},
-	mapLiteral: {icon: treasureMap, label: "map literal"},
-	slotName: {icon: flag, label: "slot name"},
-    }
     render() {
-	const {icon, label} = safeGet(this.iconsForType, this.type);
+	const {icon, label} = safeGet(nodeKinds, this.type);
 	return html`<span role="img" aria-label=${label}>${icon}</span>`;
     }
 });
@@ -310,9 +353,12 @@ customElements.define("x-context-menu", class extends LitElement {
     }
 });
 
+// A button in a node's row. Only the active tree item's row buttons are in the tab order, so Tab
+// moves from the tree item to its buttons and then out of the tree; see x-example.
 customElements.define("x-context-menu-action", class extends LitElement {
     static properties = {
-	disabled: { type: Boolean, reflect: true }
+	disabled: { type: Boolean, reflect: true },
+	tabbable: { type: Boolean }
     }
 
     static styles = css`
@@ -338,9 +384,11 @@ customElements.define("x-context-menu-action", class extends LitElement {
 	super();
 	/** @type {boolean} */
 	this.disabled = false;
+	/** Whether the button is in the tab order. @type {boolean} */
+	this.tabbable = false;
     }
     render() {
-	return html`<button ?disabled=${this.disabled}><slot></slot></button>`;
+	return html`<button ?disabled=${this.disabled} tabindex=${this.tabbable ? 0 : -1}><slot></slot></button>`;
     }
 });
 
@@ -461,7 +509,8 @@ customElements.define("x-tagged-union-variant", class extends LitElement {
 // Floating UI keeps it next to the button and points its tail at the button while it is open.
 customElements.define("x-comment", class extends LitElement {
     static properties = {
-	open: {state: true}
+	open: {state: true},
+	tabbable: {type: Boolean}
     }
 
     static styles = [cssGlyph, css`
@@ -525,6 +574,8 @@ customElements.define("x-comment", class extends LitElement {
 	super();
 	/** Whether the bubble is open. @type {boolean} */
 	this.open = false;
+	/** Whether the button is in the tab order, as x-context-menu-action's. @type {boolean} */
+	this.tabbable = false;
 	/** Stops keeping the bubble in place; does nothing while it is closed. @type {() => void} */
 	this.stopPositioning = () => {};
     }
@@ -568,7 +619,7 @@ customElements.define("x-comment", class extends LitElement {
 
     render() {
 	return html`
-	    <button popovertarget="bubble" aria-label="comment" aria-expanded=${this.open ? "true" : "false"}>${speechBubble}</button>
+	    <button popovertarget="bubble" aria-label="comment" tabindex=${this.tabbable ? 0 : -1} aria-expanded=${this.open ? "true" : "false"}>${speechBubble}</button>
 	    <div id="bubble" popover @toggle=${this.onToggle}><span class="tail"></span><slot></slot></div>
 	`;
     }
@@ -656,6 +707,49 @@ const example = functionLiteral(
 // inline content in the "label" slot, a context menu of things that can be added, and child nodes.
 
 /**
+ * A value as plain text, for a tree item's name: what reading its view aloud would say.
+ * @param {Value} value
+ * @returns {string}
+ */
+function textOfValue(value) {
+    switch (value.kind) {
+	case "reference": return value.name;
+	case "stringLiteral": return `“${value.value}”`;
+	case "functionCall":
+	case "mapLiteral": return textOfParts(value.parts);
+	case "functionLiteral": return safeGet(nodeKinds, "functionLiteral").label;
+    }
+}
+
+/**
+ * @param {(string | Slot | NamedSlot | Value)[]} parts
+ * @returns {string}
+ */
+function textOfParts(parts) {
+    return parts.map((part) => {
+	if (isString(part)) {
+	    return part;
+	}
+	switch (part.kind) {
+	    case "namedSlot": return `${part.name} ${textOfValue(part.value)}`;
+	    case "slot": return textOfValue(part.value);
+	    default: return textOfValue(part);
+	}
+    }).join(" ");
+}
+
+/**
+ * A tree item's name: its kind, then what it says, if anything.
+ * @param {string} kind a key of nodeKinds
+ * @param {string} text
+ * @returns {string}
+ */
+function nodeLabel(kind, text) {
+    const {label} = safeGet(nodeKinds, kind);
+    return text === "" ? label : `${label}: ${text}`;
+}
+
+/**
  * @param {{type: string, disabled: boolean}[]} actions
  * @returns {TemplateResult}
  */
@@ -727,13 +821,15 @@ function viewValue(value) {
  * add a level of nesting.
  * @param {FunctionLiteral} fn
  * @param {boolean} isModule
+ * @param {string} id the node's id, from which its children's are made
+ * @param {Selection} selection
  * @returns {TemplateResult}
  */
-function viewFunctionLiteral(fn, isModule) {
+function viewFunctionLiteral(fn, isModule, id, selection) {
     const hasImports = fn.imports.length > 0;
     const hasIntermediates = fn.intermediates.length > 0;
     return html`
-	<x-node parent ?root=${isModule}>
+	<x-node data-id=${id} ?selected=${isSelected(selection, id)} parent ?root=${isModule} label=${isModule ? "Module" : "Function"}>
 	    <x-icon type="functionLiteral" slot="icon"></x-icon>
 	    <span slot="label">${isModule ? "Module" : "Function"}</span>
 	    ${viewMenu([
@@ -741,39 +837,67 @@ function viewFunctionLiteral(fn, isModule) {
 		{type: "intermediates", disabled: hasIntermediates},
 		{type: "functionCall", disabled: false}
 	    ])}
-	    ${hasImports ? viewImports(fn.imports) : nothing}
-	    ${hasIntermediates ? viewIntermediates(fn.intermediates) : nothing}
-	    ${viewBody(fn.body)}
+	    ${hasImports ? viewImports(fn.imports, childId(id, "imports"), selection) : nothing}
+	    ${hasIntermediates ? viewIntermediates(fn.intermediates, childId(id, "intermediates"), selection) : nothing}
+	    ${viewBody(fn.body, id, selection)}
 	</x-node>
     `;
 }
 
-/** @param {ImportedModule[]} importedModules */
-function viewImports(importedModules) {
+/**
+ * Whether the node `id` is selected.
+ * @param {Selection} selection
+ * @param {string} id
+ * @returns {boolean}
+ */
+function isSelected(selection, id) {
+    return selection.ids.includes(id);
+}
+
+/**
+ * @param {ImportedModule[]} importedModules
+ * @param {string} id
+ * @param {Selection} selection
+ */
+function viewImports(importedModules, id, selection) {
     return html`
-	<x-node parent>
+	<x-node data-id=${id} ?selected=${isSelected(selection, id)} parent label=${nodeLabel("imports", "")}>
 	    <x-icon type="imports" slot="icon"></x-icon>
 	    <span slot="label">Import${importedModules.length > 1 ? "s" : ""}</span>
 	    ${viewMenu([{type: "importedModule", disabled: false}])}
-	    ${importedModules.map(viewImportedModule)}
+	    ${importedModules.map((importedModule, i) => viewImportedModule(importedModule, childId(id, i), selection))}
 	</x-node>
     `;
 }
 
-/** @param {ImportedModule} importedModule */
-function viewImportedModule(importedModule) {
+/**
+ * @param {ImportedModule} importedModule
+ * @param {string} id
+ * @param {Selection} selection
+ */
+function viewImportedModule(importedModule, id, selection) {
     return html`
-	<x-node parent name=${importedModule.moduleId}>
+	<x-node data-id=${id} ?selected=${isSelected(selection, id)} parent name=${importedModule.moduleId} label=${nodeLabel("importedModule", importedModule.moduleId)}>
 	    <x-icon type="importedModule" slot="icon"></x-icon>
 	    ${viewMenu([{type: "importedValue", disabled: false}])}
-	    ${importedModule.imports.map((signature) => html`
-		<x-node>
+	    ${importedModule.imports.map((signature, i) => html`
+		<x-node data-id=${childId(id, i)} ?selected=${isSelected(selection, childId(id, i))} label=${nodeLabel("importedValue", textOfImportedValue(signature))}>
 		    <x-icon type="importedValue" slot="icon"></x-icon>
 		    <span slot="label">${viewImportedValue(signature)}</span>
 		</x-node>
 	    `)}
 	</x-node>
     `;
+}
+
+/**
+ * @param {MapLiteral | TaggedUnion} signature
+ * @returns {string}
+ */
+function textOfImportedValue(signature) {
+    return signature.kind === "taggedUnion"
+	? [signature.name, ...signature.variants.map((variant) => textOfParts(variant.parts))].join(" ")
+	: textOfParts(signature.parts);
 }
 
 /** @param {MapLiteral | TaggedUnion} signature */
@@ -786,15 +910,19 @@ function viewImportedValue(signature) {
     return viewParts(signature.parts);
 }
 
-/** @param {NamedSlot[]} namedSlots */
-function viewIntermediates(namedSlots) {
+/**
+ * @param {NamedSlot[]} namedSlots
+ * @param {string} id
+ * @param {Selection} selection
+ */
+function viewIntermediates(namedSlots, id, selection) {
     return html`
-	<x-node parent>
+	<x-node data-id=${id} ?selected=${isSelected(selection, id)} parent label=${nodeLabel("intermediates", "")}>
 	    <x-icon type="intermediates" slot="icon"></x-icon>
 	    <span slot="label">Intermediate Value${namedSlots.length > 1 ? "s" : ""}</span>
 	    ${viewMenu([{type: "intermediateId", disabled: false}])}
-	    ${namedSlots.map((namedSlot) => html`
-		<x-node name=${namedSlot.name}>
+	    ${namedSlots.map((namedSlot, i) => html`
+		<x-node data-id=${childId(id, i)} ?selected=${isSelected(selection, childId(id, i))} name=${namedSlot.name} label=${nodeLabel("intermediateId", `${namedSlot.name}: ${textOfValue(namedSlot.value)}`)}>
 		    <x-icon type="intermediateId" slot="icon"></x-icon>
 		    <span slot="label">${viewFill(namedSlot.value)}</span>
 		</x-node>
@@ -805,22 +933,22 @@ function viewIntermediates(namedSlots) {
 
 /**
  * @typedef {{kind: "none"} | {kind: "some", comment: Comment}} CommentOnCall
- * @typedef {{kind: "call", call: FunctionCall, comment: CommentOnCall} | {kind: "comment", comment: Comment}} BodyRow
+ * @typedef {{kind: "call", call: FunctionCall, index: number, comment: CommentOnCall} | {kind: "comment", comment: Comment, index: number}} BodyRow
  */
 
 /**
  * A body's items as rows: a comment goes with the call before it, and is a row of its own only
- * when no call comes before it.
+ * when no call comes before it. A row keeps its item's index in the body, from which its id is made.
  * @param {Body} body
  * @returns {BodyRow[]}
  */
 function bodyRows(body) {
-    return body.functionCalls.reduce((/** @type {BodyRow[]} */ rows, item) => {
+    return body.functionCalls.reduce((/** @type {BodyRow[]} */ rows, item, index) => {
 	const previous = rows.at(-1);
 	if (item.kind === "comment" && previous?.kind === "call" && previous.comment.kind === "none") {
 	    return [...rows.slice(0, -1), {...previous, comment: {kind: "some", comment: item}}];
 	}
-	return [...rows, item.kind === "comment" ? {kind: "comment", comment: item} : {kind: "call", call: item, comment: {kind: "none"}}];
+	return [...rows, item.kind === "comment" ? {kind: "comment", comment: item, index} : {kind: "call", call: item, index, comment: {kind: "none"}}];
     }, []);
 }
 
@@ -828,16 +956,24 @@ function bodyRows(body) {
  * A body's calls, each followed by the function literals it takes, and comments, as nodes in
  * its function literal's node.
  * @param {Body} body
+ * @param {string} id the id of the body's function literal's node
+ * @param {Selection} selection
  * @returns {TemplateResult[]}
  */
-function viewBody(body) {
-    return bodyRows(body).flatMap((row) => row.kind === "comment" ? [viewComment(row.comment)] : viewCall(row.call, row.comment));
+function viewBody(body, id, selection) {
+    return bodyRows(body).flatMap((row) => row.kind === "comment"
+	? [viewComment(row.comment, childId(id, row.index), selection)]
+	: viewCall(row.call, row.comment, childId(id, row.index), selection));
 }
 
-/** @param {Comment} comment */
-function viewComment(comment) {
+/**
+ * @param {Comment} comment
+ * @param {string} id
+ * @param {Selection} selection
+ */
+function viewComment(comment, id, selection) {
     return html`
-	<x-node>
+	<x-node data-id=${id} ?selected=${isSelected(selection, id)} label=${nodeLabel("comment", comment.text)}>
 	    <x-icon type="comment" slot="icon"></x-icon>
 	    <x-inline-comment slot="label">${comment.text}</x-inline-comment>
 	</x-node>
@@ -858,12 +994,14 @@ function isFunctionLiteral(part) {
  * A comment on the call is behind a button at its top right; without one, a call offers to add one.
  * @param {FunctionCall} call
  * @param {CommentOnCall} comment
+ * @param {string} id
+ * @param {Selection} selection
  * @returns {TemplateResult[]}
  */
-function viewCall(call, comment) {
+function viewCall(call, comment, id, selection) {
     return [
 	html`
-	    <x-node>
+	    <x-node data-id=${id} ?selected=${isSelected(selection, id)} label=${nodeLabel("functionCall", textOfParts(call.parts))}>
 		<x-icon type="functionCall" slot="icon"></x-icon>
 		<span slot="label">${viewParts(call.parts)}</span>
 		${comment.kind === "some"
@@ -871,16 +1009,277 @@ function viewCall(call, comment) {
 		    : viewMenu([{type: "comment", disabled: false}])}
 	    </x-node>
 	`,
-	...call.parts.filter(isFunctionLiteral).map((fn) => viewFunctionLiteral(fn, false))
+	...call.parts.filter(isFunctionLiteral).map((fn, j) => viewFunctionLiteral(fn, false, childId(id, j), selection))
     ];
 }
 
+/**
+ * The node a click landed on, unless it landed first on something that handles its own clicks: a
+ * button, a popover, or the clamshell.
+ * @param {Event} event
+ * @returns {{kind: "none"} | {kind: "control"} | {kind: "node", node: XNode}}
+ */
+function clickedNode(event) {
+    for (const target of event.composedPath()) {
+	if (!(target instanceof HTMLElement)) {
+	    continue;
+	}
+	if (target instanceof HTMLButtonElement || target.hasAttribute("popover") || target.hasAttribute("data-own-click")) {
+	    return {kind: "control"};
+	}
+	if (isNode(target)) {
+	    return {kind: "node", node: target};
+	}
+    }
+    return {kind: "none"};
+}
+
+/**
+ * @typedef {HTMLElement & {parent: boolean, open: boolean}} XNode
+ */
+
+/**
+ * @param {EventTarget | null} target
+ * @returns {target is XNode}
+ */
+function isNode(target) {
+    return target instanceof HTMLElement && target.localName === "x-node";
+}
+
+/**
+ * The node's parent node, if it has one.
+ * @param {XNode} node
+ * @returns {{kind: "none"} | {kind: "some", node: XNode}}
+ */
+function parentNode(node) {
+    const parent = node.parentElement?.closest("x-node");
+    return isNode(parent ?? null) ? {kind: "some", node: /** @type {XNode} */ (parent)} : {kind: "none"};
+}
+
+/**
+ * @param {XNode} node
+ * @param {XNode} parent
+ * @returns {boolean}
+ */
+function isChildOf(node, parent) {
+    const actual = parentNode(node);
+    return actual.kind === "some" && actual.node === parent;
+}
+
+/**
+ * Whether the node is shown: whether every node it is in is expanded.
+ * @param {XNode} node
+ * @returns {boolean}
+ */
+function isShown(node) {
+    const parent = parentNode(node);
+    return parent.kind === "none" || (parent.node.open && isShown(parent.node));
+}
+
+/**
+ * The node's id, by which it is selected (see the views).
+ * @param {XNode} node
+ * @returns {string}
+ */
+function idOf(node) {
+    const id = node.dataset.id;
+    invariant(id !== undefined, "every node has an id");
+    return /** @type {string} */ (id);
+}
+
+/**
+ * How a click or Space selects: Shift selects a range, Ctrl (or Cmd) adds or removes one node.
+ * @param {MouseEvent | KeyboardEvent} event
+ * @returns {SelectMode}
+ */
+function selectMode(event) {
+    return event.shiftKey ? "range" : event.ctrlKey || event.metaKey ? "toggle" : "only";
+}
+
+// The example function, as a tree whose nodes can be selected, several at once. It follows
+// the WAI-ARIA tree view pattern. One tree item, the active one, is in the tab order, with the
+// buttons in its row; the arrow keys move between the tree items shown, Right and Left also
+// expanding and collapsing them, and Home and End go to the first and last.
+//
+// Selecting: a click selects a node, Ctrl- or Cmd-click adds or removes one, and Shift-click
+// selects a range, in document order, so it takes in the nodes in collapsed ones too. From the
+// keyboard, Space adds or removes the active node, Shift+Space selects a range to it, Shift+Up and
+// Shift+Down move and extend the range, and Ctrl+A (or Cmd+A) selects every node. Escape clears
+// the selection.
 customElements.define("x-example", class extends LitElement {
+    static properties = {
+	selection: {state: true}
+    }
+
+    constructor() {
+	super();
+	/** @type {Selection} */
+	this.selection = emptySelection;
+	/** The tree item in the tab order. @type {{kind: "none"} | {kind: "some", node: XNode}} */
+	this.active = {kind: "none"};
+	this.addEventListener("click", (event) => this.onClick(event));
+	this.addEventListener("keydown", (event) => this.onKeyDown(event));
+	// Shift- and Ctrl-clicks select nodes, not text.
+	this.addEventListener("mousedown", (event) => {
+	    if ((event.shiftKey || event.ctrlKey || event.metaKey) && clickedNode(event).kind === "node") {
+		event.preventDefault();
+	    }
+	});
+    }
+
+    connectedCallback() {
+	super.connectedCallback();
+	this.setAttribute("role", "tree");
+	this.setAttribute("aria-multiselectable", "true");
+	this.setAttribute("aria-label", "Function");
+    }
+
+    firstUpdated() {
+	const first = this.shownNodes()[0];
+	if (first !== undefined) {
+	    this.activate(first, false);
+	}
+    }
+
+    /** @returns {readonly string[]} every node's id, in document order, for selecting ranges and all */
+    order() {
+	return [...this.querySelectorAll("x-node")].filter(isNode).map(idOf);
+    }
+
+    /** @returns {XNode[]} the nodes shown, in document order */
+    shownNodes() {
+	return [...this.querySelectorAll("x-node")].filter(isNode).filter(isShown);
+    }
+
+    /**
+     * Makes the node the active tree item, the one in the tab order with its row's buttons, and
+     * focuses it if asked to.
+     * @param {XNode} node
+     * @param {boolean} focus
+     */
+    activate(node, focus) {
+	if (this.active.kind === "some" && this.active.node !== node) {
+	    setTabbable(this.active.node, false);
+	}
+	this.active = {kind: "some", node};
+	setTabbable(node, true);
+	if (focus) {
+	    node.focus();
+	}
+    }
+
+    /** After a node collapses, makes the active item one that is still shown. */
+    keepActiveShown() {
+	if (this.active.kind === "some" && !isShown(this.active.node)) {
+	    let node = this.active.node;
+	    while (!isShown(node)) {
+		const parent = parentNode(node);
+		if (parent.kind === "none") {
+		    break;
+		}
+		node = parent.node;
+	    }
+	    this.activate(node, this.contains(document.activeElement));
+	}
+    }
+
+    /** @param {MouseEvent} event */
+    onClick(event) {
+	const clicked = clickedNode(event);
+	if (clicked.kind === "node") {
+	    this.activate(clicked.node, true);
+	    this.selection = select(this.selection, this.order(), idOf(clicked.node), selectMode(event));
+	}
+	this.keepActiveShown();
+    }
+
+    /** @param {KeyboardEvent} event */
+    onKeyDown(event) {
+	// Only keys pressed on a tree item: its row's buttons handle their own.
+	const node = event.target;
+	if (!isNode(node)) {
+	    return;
+	}
+	const shown = this.shownNodes();
+	const index = shown.indexOf(node);
+	/** @param {XNode | undefined} next */
+	const moveTo = (next) => {
+	    if (next !== undefined) {
+		this.activate(next, true);
+	    }
+	};
+	switch (event.key) {
+	    case "ArrowDown":
+	    case "ArrowUp": {
+		const next = shown[index + (event.key === "ArrowDown" ? 1 : -1)];
+		moveTo(next);
+		if (event.shiftKey && next !== undefined) {
+		    // Extend the range from the node left, if there is no anchor yet.
+		    /** @type {Selection} */
+		    const from = this.selection.anchor.kind === "none"
+			? {...this.selection, anchor: {kind: "some", id: idOf(node)}}
+			: this.selection;
+		    this.selection = select(from, this.order(), idOf(next), "range");
+		}
+		break;
+	    }
+	    case "ArrowRight":
+		if (node.parent && !node.open) {
+		    node.open = true;
+		} else if (node.parent) {
+		    moveTo(shown.slice(index + 1).find((other) => isChildOf(other, node)));
+		}
+		break;
+	    case "ArrowLeft": {
+		if (node.parent && node.open) {
+		    node.open = false;
+		} else {
+		    const parent = parentNode(node);
+		    moveTo(parent.kind === "some" ? parent.node : undefined);
+		}
+		break;
+	    }
+	    case "Home":
+		moveTo(shown[0]);
+		break;
+	    case "End":
+		moveTo(shown.at(-1));
+		break;
+	    case " ":
+		this.selection = select(this.selection, this.order(), idOf(node), event.shiftKey ? "range" : "toggle");
+		break;
+	    case "a":
+		if (!(event.ctrlKey || event.metaKey)) {
+		    return;
+		}
+		this.selection = Object.freeze({ids: Object.freeze(this.order()), anchor: this.selection.anchor});
+		break;
+	    case "Escape":
+		this.selection = emptySelection;
+		break;
+	    default:
+		return;
+	}
+	event.preventDefault();
+    }
+
     // Render into light DOM, so the page's styles reach the tree.
     createRenderRoot() {
 	return this;
     }
     render() {
-	return viewFunctionLiteral(example, true);
+	return viewFunctionLiteral(example, true, rootId, this.selection);
     }
 });
+
+/**
+ * Puts the node, and the buttons in its row, in the tab order or takes them out of it.
+ * @param {XNode} node
+ * @param {boolean} tabbable
+ */
+function setTabbable(node, tabbable) {
+    node.tabIndex = tabbable ? 0 : -1;
+    for (const button of node.querySelectorAll(":scope > x-context-menu > x-context-menu-action, :scope > x-comment")) {
+	/** @type {HTMLElement & {tabbable: boolean}} */ (button).tabbable = tabbable;
+    }
+}
